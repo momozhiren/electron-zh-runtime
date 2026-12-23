@@ -1,0 +1,77 @@
+# electron-zh-runtime
+
+给**任何 Electron 桌面应用**做简体中文界面的运行时汉化引擎：不改安装包、不重打包、不写注册表，
+删掉这个文件夹就等于卸载。附带一份 **Capy Desktop 0.13.x** 的现成词典（1965 条词条 + 28 条动态规则）。
+
+> 非官方社区项目，与任何被汉化的应用厂商无关。只做界面文本替换，不修改、不重新分发被汉化应用的任何代码或资源。
+
+---
+
+## 它是什么
+
+```
+启动器 → 带 --remote-debugging-port 启动目标应用（只绑 127.0.0.1）
+   └─ Node 注入器 → 连 DevTools 协议 → 给每个页面注入翻译引擎
+        ├─ 精确词典匹配：只有完整命中词条的字符串才会被替换
+        ├─ 动态规则：处理「Edit shortcut for X」「3 分钟前」这类模板句
+        ├─ 属性翻译：placeholder / title / aria-label / alt
+        └─ MutationObserver：React 重渲染、切页、新窗口都会自动补译
+```
+
+**为什么不用改 `app.asar` 那套**：改包会在应用每次更新时被覆盖，还可能触发完整性校验；
+运行时注入在应用退出时自然消失，升级后只要重新用启动器打开即可。
+
+**为什么不翻译聊天内容**：引擎只做精确匹配，没命中就保持原文；另外硬性跳过代码块、终端、
+代码编辑器、`contenteditable`、Markdown 正文等区域，所以 AI 回复、用户输入、代码永远不会被改。
+
+## 快速开始（以 Capy 为例）
+
+```powershell
+# 1. 完全退出目标应用（含托盘图标）
+# 2. 用启动器启动（会自动关掉残留实例、带调试端口启动、拉起注入器）
+powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App "$env:LOCALAPPDATA\Programs\Capy\Capy.exe" -Preset capy
+```
+
+启动器做的事：
+
+1. 关掉正在运行的实例（Electron 单实例锁，运行中无法注入）；
+2. 确认调试端口已释放，带 `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<端口>` 启动；
+3. 轮询端口，**打不开会自动重试**（最多 3 次，实测偶发端口残留会失败一次）；
+4. 后台拉起 `runtime/inject.mjs`，10 秒后写一份自检结果到 `logs/verify.json`。
+
+给别的应用做汉化：把 `-App` 换成目标的 exe，`-Preset` 指向你自己的词典目录即可。
+
+## 目录
+
+| 路径 | 说明 |
+|---|---|
+| `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、`--dump` / `--verify` |
+| `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver（零依赖，约 150 行） |
+| `runtime/start-app.ps1` / `.bat` | 启动器：关旧实例、带端口启动、端口重试、拉起注入器、自检 |
+| `presets/capy/dict.json` | Capy 0.13.x 词典，1965 条，按英文原文大小写精确匹配 |
+| `presets/capy/rules.json` | 28 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
+| `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 |
+| `docs/how-it-works.md` | 原理、失败模式、被跳过的区域 |
+| `docs/coverage.md` | Capy 0.13.2 的实测覆盖率与「故意不翻」清单 |
+
+## 给别的应用/别的语言用
+
+1. 复制 `presets/capy` 成 `presets/yourapp`；
+2. 用 `node runtime/inject.mjs --dump`（应用在跑的时候）导出界面上还没翻译的英文 → `logs/dom-strings.json`；
+3. 在 `dict.json` 里补 `"English": "中文"`，动态句式写进 `rules.json`；
+4. 重新用启动器打开，词典即时生效，无需重启注入器（每次注入都会重读）。
+
+## 已知限制
+
+- **必须经启动器启动**：这是"不改包"路线的固有代价，直接双击原图标就是原版界面。
+- **覆盖不到主进程**：应用菜单、托盘菜单、原生系统对话框由主进程绘制，不在渲染层。
+  需要的话得另做（本项目暂不支持）。
+- **日期/数字格式**跟系统区域设置走，不受词典影响。
+- **必须是 Electron**（内部是 Chromium 渲染）：Tauri/WebView2 应用需要把调试开关换成
+  `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 之类的等价物。
+- 只在 Windows 上实测过；`.ps1` 启动脚本在 macOS/Linux 需要改写。
+
+## 许可
+
+代码与词典均为 MIT。被汉化应用的商标、界面文案版权归其各自所有者；本项目不包含、不重新分发
+任何应用代码或资源，仅提供运行时文本替换。

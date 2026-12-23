@@ -1,0 +1,7 @@
+{
+  "name": "Capy Desktop",
+  "app": "%LOCALAPPDATA%\\Programs\\Capy\\Capy.exe",
+  "port": 9229,
+  "verifiedOn": "Capy 0.13.2 (Electron 45.3.3, Chromium 156)",
+  "notes": "Non-official community translation. Dictionary covers the whole settings tree and the main routes; brand names, model names, dates and key caps stay in English on purpose."
+}
