@@ -5,6 +5,18 @@
 
 > 非官方社区项目，与任何被汉化的应用厂商无关。只做界面文本替换，不修改、不重新分发被汉化应用的任何代码或资源。
 
+## 效果
+
+界面文案全部由运行时替换，品牌名（Capy、GitHub、Notion…）、模型名和主题名保留英文：
+
+| 设置 · 外观 | 设置 · 快捷键 |
+|---|---|
+| ![外观设置](docs/screenshots/settings-appearance.png) | ![快捷键](docs/screenshots/settings-shortcuts.png) |
+
+| 组织 · 问题状态（含状态名与「计为」） | 设置 · 导入 |
+|---|---|
+| ![问题状态](docs/screenshots/settings-issue-states.png) | ![导入](docs/screenshots/settings-import.png) |
+
 ---
 
 ## 它是什么
