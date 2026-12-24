@@ -18,8 +18,12 @@ HTML/JS chunk。Chromium 自带 DevTools 协议，只要启动时带上 `--remot
   没命中就是原文，所以聊天正文、模型回复、用户输入天然不会被误伤。
 - **动态句式靠规则**：`["^Edit shortcut for (.+)$", "编辑快捷键：$1"]`，捕获组会再用词典译一次，
   于是 `Edit shortcut for New thread` → `编辑快捷键：新建线程`。
-- **属性也翻**：`placeholder` / `title` / `aria-label` / `aria-description` / `alt` / input 按钮值。
+- **属性也翻**：`placeholder` / `title` / `aria-label` / `aria-description` / `aria-placeholder` / `alt`
+  以及 `input[type=submit|button]` 的 value（受控输入框被 React 用 property 改写、不产生 mutation，
+  所以另有 2 秒一次的兜底复查）。
 - **持续补译**：`MutationObserver` + 少量延时兜底扫描，React 重渲染、切路由、开新面板都会重新翻译。
+- **审计接口**：`window.__appZh.audit()` 返回 `{ translated, remaining, used }`，`--dump` 与
+  `scripts/coverage.mjs` 都调它，所以工具的「还剩什么」和引擎的跳过规则是同一套口径。
 - **硬跳过区域**：`script`/`style`/`code`/`pre`/`kbd`/`samp`/`svg`/`canvas`/`textarea`，
   `contenteditable`，以及 class 命中 `cm-editor`、`monaco-editor`、`xterm`、`prose`、`markdown`、
   `hljs`、`shiki`、`katex`、`mermaid` 的子树；也可以给元素手加 `data-zh-skip`。
@@ -41,6 +45,8 @@ Electron 的 DevTools 服务是启动时绑定的：如果上一个实例的端�
 ## 已知边界
 
 - 主进程渲染的原生菜单、托盘菜单、系统对话框不在渲染层，覆盖不到。
+- Shadow DOM / 跨进程 iframe 里的界面目前进不去（当前 Capy 版本用不到）。
+- 调试端口没有认证，安全边界见 [SECURITY.md](../SECURITY.md)。
 - 页面内嵌的第三方站点（浏览器标签里的外部网页）不翻译。
 - 日期、相对时间、数字格式由 Chromium 的 locale 决定，词典改不了。
 - 服务端下发的动态文案（例如插件市场描述）只有进了词典的固定句子会被翻译。

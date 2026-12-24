@@ -48,6 +48,19 @@ function buildDoc() {
       let i = 0;
       return { nextNode() { return i < out.length ? out[i++] : null; } };
     },
+    querySelectorAll(selector) {
+      const want = new Set(
+        String(selector)
+          .split(",")
+          .map((s) => s.trim().replace(/^input\[type="(.+)"\]$/i, "$1"))
+          .filter(Boolean)
+      );
+      const out = [];
+      walkAll(body, (n) => {
+        if (n.nodeType === 1 && n.tagName === "INPUT" && want.has((n.getAttribute("type") || "").toLowerCase())) out.push(n);
+      });
+      return out;
+    },
     addEventListener() {},
   };
   body.ownerDocument = document;
@@ -191,6 +204,66 @@ console.log("--- baseline behaviour unchanged ---");
 {
   const { document } = run({}, [], (b) => add(b, makeText("Unknown string")));
   ok("unknown string untouched", texts(document)[0] === "Unknown string");
+}
+
+console.log("--- audit: one skip list for dump and coverage ---");
+{
+  const { win } = run({ Settings: "设置", Save: "保存" }, [], (b) => {
+    add(b, makeText("Settings"));
+    add(b, makeText("Unknown string"));
+    add(add(b, makeEl("CODE")), makeText("Save"));
+    add(add(b, makeEl("DIV", { class: "monaco-editor" })), makeText("Settings"));
+    add(b, makeEl("DIV", { "aria-description": "Save", "aria-placeholder": "Settings", "aria-label": "Unknown string" }));
+    add(b, makeText("（PATH、"));
+  });
+  const a = win.__appZh.audit();
+  ok("remaining keeps only what the engine cannot translate", a.remaining.join("|") === "Unknown string", JSON.stringify(a.remaining));
+  ok("translated lists the source strings that were replaced", a.translated.includes("Settings") && a.translated.includes("Save"), JSON.stringify(a.translated));
+  ok("used reports dictionary keys the page needed", a.used.includes("Settings") && a.used.includes("Save"), JSON.stringify(a.used));
+  ok("skipped subtrees stay out of the report", !a.remaining.includes("Settings") && !a.remaining.includes("Save"));
+  ok(
+    "aria-description and aria-placeholder reach the report",
+    a.translated.includes("Save") && win.__appZh.audit().used.includes("Settings")
+  );
+}
+{
+  const { win } = run({ Settings: "设置" }, [["^(.+) actions$", "$1 的操作"]], (b) => add(b, makeText("Settings")));
+  const a = win.__appZh.audit();
+  ok("dictionary keys nobody used are absent from used", !a.used.includes("Unused entry"));
+}
+
+console.log("--- lookup miss cache ---");
+{
+  const document = buildDoc();
+  const win = makeWindow(document, { Settings: "设置" }, [["^(.+) actions$", "$1 的操作"], ["^(.+) mentioned you$", "$1 提到了你"]]);
+  const before = win.__appZh.stats.ruleChecks;
+  const first = win.__appZh.lookup("Totally unknown string");
+  const ranFirst = win.__appZh.stats.ruleChecks - before;
+  win.__appZh.lookup("Totally unknown string");
+  win.__appZh.lookup("Totally unknown string");
+  const ranRepeats = win.__appZh.stats.ruleChecks - before - ranFirst;
+  ok("unknown string stays untranslated", first === null);
+  ok("first lookup ran every rule", ranFirst === 2, String(ranFirst));
+  ok("repeat misses skip the rules", ranRepeats === 0, String(ranRepeats));
+  win.__appZh.reload({ "Totally unknown string": "完全未知" }, []);
+  ok("reload clears the miss cache", win.__appZh.lookup("Totally unknown string") === "完全未知");
+}
+
+console.log("--- controlled input value: fallback sweep ---");
+{
+  const { document, win } = run({ Settings: "设置" }, [], (b) => {
+    const i = add(b, makeEl("INPUT", { type: "submit", value: "Settings" }));
+    i.value = "Settings";
+  });
+  const input = document.body.children[0];
+  ok("submit value translated on first pass", input.value === "设置", input.value);
+  input.value = "Settings";
+  const n = win.__appZh.refreshInputs();
+  ok("refreshInputs puts the translation back", input.value === "设置" && n === 1, `${input.value} n=${n}`);
+  const text = add(document.body, makeEl("INPUT", { type: "text", value: "Settings" }));
+  text.value = "Settings";
+  win.__appZh.refreshInputs();
+  ok("user text inputs are never touched", text.value === "Settings", text.value);
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

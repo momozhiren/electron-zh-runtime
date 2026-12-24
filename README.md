@@ -1,7 +1,7 @@
 # electron-zh-runtime
 
 给**任何 Electron 桌面应用**做简体中文界面的运行时汉化引擎：不改安装包、不重打包、不写注册表，
-删掉这个文件夹就等于卸载。附带一份 **Capy Desktop 0.13.x** 的现成词典（1977 条词条 + 29 条动态规则）。
+删掉这个文件夹就等于卸载。附带一份 **Capy Desktop 0.13.x** 的现成词典（1981 条词条 + 30 条动态规则）。
 
 > 非官方社区项目，与任何被汉化的应用厂商无关。只做界面文本替换，不修改、不重新分发被汉化应用的任何代码或资源。
 
@@ -41,8 +41,14 @@
 ```powershell
 # 1. 完全退出目标应用（含托盘图标）
 # 2. 用启动器启动（会自动关掉残留实例、带调试端口启动、拉起注入器）
-powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App "$env:LOCALAPPDATA\Programs\Capy\Capy.exe" -Preset capy
+powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Preset capy
 ```
+
+程序路径不用手打：`-App` 留空时从 `presets\capy\preset.json` 的 `app` 字段读（`%LOCALAPPDATA%` 这类环境变量会自动展开），
+起始端口也读同一个文件的 `port` 字段；显式传 `-App` 时仍以传入的为准。
+
+想每天双击而不是敲命令：`start-app.bat shortcut capy` 会在桌面放一个「Capy Desktop 中文版」快捷方式，
+指向这个启动器并带好 preset 参数。
 
 启动器做的事：
 
@@ -72,10 +78,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 | `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、词典热重载、`--dump` / `--verify` / `--stop` / `--expect` / `--idle` |
 | `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver + `reload()`（零依赖） |
 | `runtime/start-app.ps1` / `.bat` | 启动器：关旧实例、找空闲端口、校验端口归属、拉起注入器、自检、`stop` 子命令 |
-| `presets/capy/dict.json` | Capy 0.13.x 词典，1977 条，按英文原文大小写精确匹配 |
-| `presets/capy/rules.json` | 29 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
-| `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 |
-| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 23 项断言 + 注入器端到端 17 项断言（`min-ws` 是假冒 CDP 端点） |
+| `presets/capy/dict.json` | Capy 0.13.x 词典，1981 条，按英文原文大小写精确匹配 |
+| `presets/capy/rules.json` | 30 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
+| `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 + 从未命中的词条（`unused`） |
+| `scripts/lint-preset.mjs` | 词典/规则体检：重复 key、未锚定正则、恒等条目、未用捕获组 |
+| `scripts/count.mjs` | 输出实测词条数与规则数，用来核对文档数字 |
+| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 36 项断言 + 注入器端到端 18 项断言（`min-ws` 是假冒 CDP 端点） |
+| `SECURITY.md` | 调试端口的安全边界，**用前请读** |
 | `docs/how-it-works.md` | 原理、失败模式、被跳过的区域 |
 | `docs/coverage.md` | Capy 0.13.2 的实测覆盖率与「故意不翻」清单 |
 
@@ -90,6 +99,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 ## 已知限制
 
 - **必须经启动器启动**：这是"不改包"路线的固有代价，直接双击原图标就是原版界面。
+- **调试端口没有认证**：启动器只绑 `127.0.0.1`，但本机任意进程都能连上来读写该应用页面。
+  细节和该注意的事在 [SECURITY.md](SECURITY.md)。
 - **覆盖不到主进程**：应用菜单、托盘菜单、原生系统对话框由主进程绘制，不在渲染层。
   需要的话得另做（本项目暂不支持）。
 - **日期/数字格式**跟系统区域设置走，不受词典影响。

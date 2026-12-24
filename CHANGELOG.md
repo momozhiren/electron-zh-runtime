@@ -1,5 +1,35 @@
 # Changelog
 
+## v0.1.5 (2026-12-24)
+
+第二批优化：工具链口径统一 + 日常使用摩擦。
+
+- **一套跳过口径**：`runtime/translator.js` 新增 `window.__appZh.audit()`，返回
+  `{ translated, remaining, used }`，`remaining` 走引擎自己的 `skipped()`；
+  `inject.mjs --dump` 与 `scripts/coverage.mjs` 都调它，不再各自维护一份只会漏的
+  `SCRIPT/STYLE/CODE/PRE` 标签表。导出的待翻译清单里不再混着 Monaco、终端、Markdown 正文。
+- **属性检查补齐**：dump / 覆盖率从 4 个属性扩到引擎的 6 个（补 `aria-description`、`aria-placeholder`）。
+- **覆盖率不再误杀 `@`**：`coverage.mjs` 只过滤完整邮箱形态（`user@example.com`），
+  `@mention`、`Invite by @handle` 这类真实文案会留在报告里；`preset.json` 的 `keep` 数组也会被读取。
+- **未使用词条审计**：`logs/coverage.json` 新增 `unused` 字段，列出这些路由上从没命中过的词条。
+- **启动器读 `preset.json`**：`-App` / `-Port` 可以不传，改从 preset 的 `app`（环境变量会展开）
+  与 `port` 读；显式传入仍优先；缺文件或缺字段时给出明确报错。
+  `start-app.bat` 支持 `start-app.bat capy`、`start-app.bat` 无参数，以及 `shortcut [preset]`
+  ——在桌面创建「<preset.name> 中文版」快捷方式（`.ps1 -Shortcut`）。
+- **命中缓存**：未命中过的字符串会记进 miss 缓存，React 重渲染不再反复跑全部正则；
+  `reload()` 与 `setDict()` 会清空缓存。`stats.ruleChecks` 可用来验证。
+- **INPUT 值兜底**：受控 `input[type=submit|button]` 被 React 改写回英文后，2 秒一次的兜底复查会补回中文。
+- **attach 超时**：调试 socket 既不 open 也不 error 时不再永久占住 target id；8 秒超时（`APP_ZH_ATTACH_TIMEOUT` 可调）
+  后放弃并重试。
+- 新增 `scripts/lint-preset.mjs`（重复 key / 未锚定正则 / 恒等条目 / 未用捕获组 / 宽松 `(.+)` 提示）、
+  `scripts/count.mjs`（实测条数）、`package.json`、`.github/workflows/test.yml`、`SECURITY.md`。
+- 文档数字同步为实测值：词典 1981 条、规则 30 条。
+- 测试：`test-translator.mjs` 23 → 36 项断言，`test-inject.mjs` 17 → 18 项断言。
+
+## v0.1.4 (2026-12-24)
+
+- `presets/capy`：补侧边栏文件夹菜单与「在 X 中新建线程」等文案，词典 1977 → 1981 条
+
 ## v0.1.3 (2026-12-24)
 
 代码审阅修复（5 个问题）：

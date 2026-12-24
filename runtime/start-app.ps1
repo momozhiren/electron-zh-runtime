@@ -1,16 +1,20 @@
 # Start a target Electron app with the Chinese translation layer attached.
 #
+#   powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Preset capy
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 `
 #       -App "C:\Path\To\App.exe" -Preset capy [-Port 9229]
 #
+# -App and -Port are optional: the preset's own preset.json supplies the exe
+# ($env:LOCALAPPDATA and friends are expanded) and the starting port.
 # The app is restarted with a localhost-only DevTools port, then the injector is
 # started in the background. Nothing is written inside the app's install folder.
 param(
-  [Parameter(Mandatory = $true)][string]$App,
+  [string]$App = '',
   [string]$Preset = 'capy',
-  [int]$Port = 9229,
+  [int]$Port = 0,
   [string]$NodeZip = '',
-  [switch]$Stop
+  [switch]$Stop,
+  [switch]$Shortcut
 )
 
 $ErrorActionPreference = 'Continue'
@@ -33,6 +37,13 @@ function Log([string]$m) {
   $line = "{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $m
   Add-Content -Path $Log -Value $line -Encoding UTF8
   Write-Host $line
+}
+
+$PresetFile = Join-Path $PresetDir 'preset.json'
+$Cfg = $null
+if (Test-Path $PresetFile) {
+  try { $Cfg = Get-Content -LiteralPath $PresetFile -Raw -Encoding UTF8 | ConvertFrom-Json }
+  catch { Log "WARN: preset.json is not valid JSON: $($_.Exception.Message)" }
 }
 
 function PortOpen([int]$p) {
@@ -157,6 +168,33 @@ function Ensure-Node {
 }
 
 $inj = Join-Path $Root 'runtime\inject.mjs'
+$bat = Join-Path $Root 'runtime\start-app.bat'
+$linkName = if ($Cfg -and $Cfg.name) { "$($Cfg.name) 中文版.lnk" } else { "$Preset 中文版.lnk" }
+
+# A desktop shortcut that calls this launcher for the same preset, so the daily
+# double-click does not go through a shell.
+function New-Shortcut([string]$Path) {
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = $shell.CreateShortcut($Path)
+    $lnk.TargetPath = $bat
+    $lnk.Arguments = "`"$Preset`""
+    $lnk.WorkingDirectory = $Root
+    $lnk.WindowStyle = 1
+    $lnk.Save()
+    return $true
+  } catch {
+    Log "WARN: cannot create shortcut $Path : $($_.Exception.Message)"
+    return $false
+  }
+}
+
+if ($Shortcut) {
+  $desk = [Environment]::GetFolderPath('Desktop')
+  $lnkPath = Join-Path $desk $linkName
+  if (New-Shortcut $lnkPath) { Log "shortcut created: $lnkPath" }
+  exit 0
+}
 
 # -Stop: hand the shutdown to inject.mjs, which owns the pid file. Checked before
 # the app path so `start-app.bat stop` does not need a real exe.
@@ -167,6 +205,27 @@ if ($Stop) {
   & $node $inj --stop
   Log 'stop requested'
   exit 0
+}
+
+if ($Port -le 0) {
+  $Port = 9229
+  if ($Cfg -and $Cfg.port) {
+    try { $Port = [int]$Cfg.port } catch { Log 'WARN: preset.json port is not a number, using 9229' }
+  }
+}
+
+if (-not $App) {
+  if (-not (Test-Path $PresetFile)) {
+    Log "ABORT: no app given and $PresetFile does not exist"
+    Log "ABORT: pass -App <path to the app exe> or add presets\$Preset\preset.json"
+    exit 1
+  }
+  if (-not $Cfg -or -not $Cfg.app) {
+    Log "ABORT: $PresetFile has no app field; pass -App <path to the app exe>"
+    exit 1
+  }
+  $App = [Environment]::ExpandEnvironmentVariables([string]$Cfg.app)
+  Log "app from preset '$Preset': $App"
 }
 
 if (-not (Test-Path $App)) { Log "ABORT: app not found: $App"; exit 1 }
@@ -260,3 +319,4 @@ try {
 } catch { Log "verify failed: $($_.Exception.Message)" }
 
 Log 'done'
+Log "tip: run start-app.bat shortcut $Preset to put $linkName on the desktop"

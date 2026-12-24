@@ -12,8 +12,13 @@
 | 主界面：线程、Issues、Pulls、自动化、Drive、Explore、新建 | 0 条 |
 | 外观 → 主题页、Explore 市场 | 只剩主题名 / 插件名 / 作者名（Holy Night、Fuji、Catppuccin、Justin Sun…） |
 
-统计口径说明：首轮巡检（未补词条时）共 688 条未翻译；补齐后剩余约 100 条，其中真正需要翻译的为 0，
-其余是被排除在外的品牌名、模型名、用户名、日期、按键名。
+统计口径说明：首轮巡检（未补词条时，用的是当时比较宽松的过滤口径）共 688 条未翻译；补齐后剩余约 100 条，
+其中真正需要翻译的为 0，其余是被排除在外的品牌名、模型名、用户名、日期、按键名。
+
+> 数字口径已更新：`--dump` 与 `scripts/coverage.mjs` 现在直接调页面里的 `window.__appZh.audit()`，
+> 跳过区域（代码块、Monaco、终端、Markdown 正文）与引擎完全一致，属性检查覆盖全部 6 个 ARIA/原生属性，
+> `@mention` 这类含 `@` 的真实文案也不再被当成邮箱过滤掉。因此上面这个 688 是旧口径的历史数字，
+> 新口径下重跑会显著更小。
 
 ## 刻意不翻译
 
@@ -26,8 +31,10 @@
 
 ## 数据
 
-- 词典：1965 条（`presets/capy/dict.json`）
-- 动态规则：28 条（`presets/capy/rules.json`）
-- 引擎代码：`runtime/translator.js` 约 150 行，`runtime/inject.mjs` 约 200 行，无第三方依赖
+- 词典：1981 条（`presets/capy/dict.json`）
+- 动态规则：30 条（`presets/capy/rules.json`）
+- 引擎代码：`runtime/translator.js`、`runtime/inject.mjs`，无第三方依赖
+
+数字以 `node scripts/count.mjs --preset capy` 的输出为准。
 
 想再收窄那 100 条也可以，把主题名、按键名也进词典即可，只是可读性会变差，默认保持英文。

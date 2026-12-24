@@ -43,12 +43,22 @@
 
   var suffixRe = /^(.*?)([:：?？!！.。…]+)$/;
 
+  var stats = { text: 0, attr: 0, ruleChecks: 0 };
+  /* Keys the dictionary has actually supplied, so an audit can report entries
+   * that no screen ever used. */
+  var usedKeys = Object.create(null);
+  /* Strings that already failed every lookup. React re-renders resend the same
+   * text constantly; without this cache each one re-runs all the rules. */
+  var missCache = Object.create(null);
+
   function translateGroup(g) {
+    if (map[g]) usedKeys[g] = 1;
     return map[g] || g;
   }
 
   function applyRules(t) {
     for (var i = 0; i < rules.length; i++) {
+      stats.ruleChecks++;
       var m = rules[i].re.exec(t);
       if (!m) continue;
       var out = rules[i].zh;
@@ -62,16 +72,23 @@
     var t = norm(raw);
     if (!t) return null;
     var hit = map[t];
-    if (hit) return hit;
-    if (t.length > MAX_RULE_LEN) return null;
-    var r = applyRules(t);
-    if (r) return r;
-    var m = suffixRe.exec(t);
-    if (m) {
-      var base = map[m[1].trim()];
-      if (base) return base + (m[2] === ":" ? "：" : m[2] === "?" ? "？" : m[2] === "!" ? "！" : m[2]);
+    if (hit) { usedKeys[t] = 1; return hit; }
+    if (missCache[t]) return null;
+    var res = null;
+    if (t.length <= MAX_RULE_LEN) res = applyRules(t);
+    if (!res) {
+      var m = suffixRe.exec(t);
+      if (m) {
+        var baseKey = m[1].trim();
+        var base = map[baseKey];
+        if (base) {
+          usedKeys[baseKey] = 1;
+          res = base + (m[2] === ":" ? "：" : m[2] === "?" ? "？" : m[2] === "!" ? "！" : m[2]);
+        }
+      }
     }
-    return null;
+    if (!res) missCache[t] = 1;
+    return res;
   }
 
   function skipped(el) {
@@ -87,8 +104,6 @@
     }
     return false;
   }
-
-  var stats = { text: 0, attr: 0 };
 
   /* What this engine wrote, so a dictionary reload can undo it. Only the exact
    * value we produced is reverted; if the app has since rewritten the node we
@@ -125,20 +140,40 @@
         stats.attr++;
       }
     }
-    if (el.tagName === "INPUT") {
-      var type = (el.getAttribute("type") || "").toLowerCase();
-      if (type === "submit" || type === "button") {
-        var rawValue = el.value;
-        var v2 = lookup(rawValue);
-        if (v2 && v2 !== rawValue) {
-          var rec2 = wroteAttrs.get(el);
-          if (!rec2) { rec2 = {}; wroteAttrs.set(el, rec2); }
-          if (!("value" in rec2)) rec2["value"] = { from: rawValue, to: v2 };
-          el.value = v2;
-          stats.attr++;
-        }
-      }
+    if (el.tagName === "INPUT") translateInputValue(el);
+  }
+
+  function translateInputValue(el) {
+    var type = (el.getAttribute("type") || "").toLowerCase();
+    if (type !== "submit" && type !== "button") return;
+    var rawValue = el.value;
+    var v2 = lookup(rawValue);
+    if (v2 && v2 !== rawValue) {
+      var rec2 = wroteAttrs.get(el);
+      if (!rec2) { rec2 = {}; wroteAttrs.set(el, rec2); }
+      if (!("value" in rec2)) rec2["value"] = { from: rawValue, to: v2 };
+      el.value = v2;
+      stats.attr++;
     }
+  }
+
+  /* React updates controlled inputs through the value property, which produces
+   * no mutation record, so a periodic sweep puts the translation back. */
+  function refreshInputs() {
+    var list = null;
+    try {
+      if (document.querySelectorAll) list = document.querySelectorAll('input[type="submit"],input[type="button"]');
+    } catch (e) { return 0; }
+    if (!list) return 0;
+    var n = 0;
+    for (var i = 0; i < list.length; i++) {
+      try {
+        if (skipped(list[i])) continue;
+        translateInputValue(list[i]);
+        n++;
+      } catch (e) { noteError(e); }
+    }
+    return n;
   }
 
   function walk(root) {
@@ -154,6 +189,60 @@
       else translateAttrs(n);
       n = walker.nextNode();
     }
+  }
+
+  /* One implementation of "what is on screen and what does it say", so the
+   * dump and the coverage sweep both go through the same skip rules as the
+   * engine itself instead of keeping their own tag lists. */
+  var AUDIT_MAX_LEN = 400;
+  function audit() {
+    var translated = Object.create(null);
+    var remaining = Object.create(null);
+    function consider(raw) {
+      var t = norm(raw);
+      if (!t || t.length > AUDIT_MAX_LEN) return;
+      if (!/[A-Za-z]{2}/.test(t)) return;
+      if (/[\u4e00-\u9fff]/.test(t)) return;
+      if (/[\u3000-\u303f\uff00-\uffef]/.test(t)) return;
+      if (/^[-\d\s.,%:/+]+$/.test(t)) return;
+      if (lookup(t)) translated[t] = 1;
+      else remaining[t] = 1;
+    }
+    var root = document.body || document.documentElement;
+    if (root && typeof document.createTreeWalker === "function") {
+      var w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
+      var n = w.nextNode();
+      while (n) {
+        if (n.nodeType === 3) {
+          var p = n.parentElement;
+          if (!p || skipped(p)) { n = w.nextNode(); continue; }
+          var rec = wroteText.get(n);
+          consider(rec && n.nodeValue === rec.to ? rec.from : n.nodeValue);
+        } else if (n.nodeType === 1 && !skipped(n)) {
+          for (var i = 0; i < ATTRS.length; i++) {
+            var v = n.getAttribute && n.getAttribute(ATTRS[i]);
+            if (!v) continue;
+            var arec = wroteAttrs.get(n);
+            var ra = arec && arec[ATTRS[i]];
+            consider(ra && ra.to === v ? ra.from : v);
+          }
+          if (n.tagName === "INPUT") {
+            var ty = (n.getAttribute("type") || "").toLowerCase();
+            if (ty === "submit" || ty === "button") {
+              var vrec = wroteAttrs.get(n);
+              var rv = vrec && vrec.value;
+              consider(rv && rv.to === n.value ? rv.from : n.value);
+            }
+          }
+        }
+        n = w.nextNode();
+      }
+    }
+    return {
+      translated: Object.keys(translated),
+      remaining: Object.keys(remaining),
+      used: Object.keys(usedKeys)
+    };
   }
 
   function translateTitle() {
@@ -237,6 +326,9 @@
     setTimeout(function () { schedule(document.body || document.documentElement); }, 800);
     setTimeout(function () { schedule(document.body || document.documentElement); }, 2500);
     document.addEventListener("visibilitychange", function () { schedule(document.body || document.documentElement); });
+    if (typeof setInterval === "function") {
+      setInterval(function () { try { refreshInputs(); } catch (e) { noteError(e); } }, 2000);
+    }
     observer.observe(document.documentElement, {
       childList: true,
       subtree: true,
@@ -251,6 +343,8 @@
     rules: rules.length,
     stats: stats,
     lookup: lookup,
+    audit: audit,
+    refreshInputs: refreshInputs,
     errors: function () { return window.__appZhErrors || []; },
     refresh: function () { schedule(document.body || document.documentElement); },
     /* Full reload: swap dictionary and rules, undo the previous pass, re-translate.
@@ -258,10 +352,12 @@
     reload: function (d, r) {
       if (d) map = buildMap(d);
       if (r) rules = buildRules(r);
+      missCache = Object.create(null);
       window.__appZh.size = Object.keys(map).length;
       window.__appZh.rules = rules.length;
       stats.text = 0;
       stats.attr = 0;
+      stats.ruleChecks = 0;
       try { revertAll(); } catch (e) {}
       schedule(document.body || document.documentElement);
       return { size: window.__appZh.size, rules: window.__appZh.rules, reverted: true };
@@ -269,6 +365,7 @@
     /* Incremental merge, kept for callers that only add entries. */
     setDict: function (d) {
       for (var key2 in d) { if (d[key2]) map[norm(key2)] = d[key2]; }
+      missCache = Object.create(null);
       window.__appZh.size = Object.keys(map).length;
       schedule(document.body || document.documentElement);
     }

@@ -224,36 +224,55 @@ function connect(url) {
   });
 }
 
-/* Long strings are included so a dictionary entry longer than the engine's
- * rule cap can still be discovered here. */
-const DUMP_MAX_LEN = 400;
-
-const DUMP_EXPR = `(() => {
+/* The engine owns the skip rules and the attribute list, so the dump asks it
+ * (window.__appZh.audit) instead of keeping a second copy that drifts. The
+ * fallback below only runs when the engine is not attached yet. */
+const FALLBACK_SCAN = `(() => {
   const out = new Map();
   const add = (s) => {
     const t = String(s || "").replace(/\\s+/g, " ").trim();
-    if (!t || t.length > ${DUMP_MAX_LEN}) return;
+    if (!t || t.length > 400) return;
     if (!/[A-Za-z]{2}/.test(t)) return;
     if (/[\\u4e00-\\u9fff]/.test(t)) return;
+    if (/[\\u3000-\\u303f\\uff00-\\uffef]/.test(t)) return;
     if (/^[-\\d\\s.,%:/+]+$/.test(t)) return;
     out.set(t, (out.get(t) || 0) + 1);
   };
-  const skip = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "CODE", "PRE"]);
+  const skipTags = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, CODE: 1, PRE: 1, KBD: 1, SAMP: 1, SVG: 1, CANVAS: 1, TEXTAREA: 1 };
+  const skipClass = ["cm-editor", "monaco-editor", "xterm", "prose", "markdown", "hljs", "shiki", "katex", "mermaid"];
+  const skips = (el) => {
+    for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
+      if (skipTags[e.tagName]) return true;
+      if (e.isContentEditable) return true;
+      if (e.hasAttribute && e.hasAttribute("data-zh-skip")) return true;
+      const cn = e.getAttribute && e.getAttribute("class");
+      if (cn && skipClass.some((c) => cn.indexOf(c) >= 0)) return true;
+    }
+    return false;
+  };
+  const attrs = ["placeholder", "title", "aria-label", "aria-description", "aria-placeholder", "alt"];
   const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, null);
   let n = w.nextNode();
   while (n) {
     if (n.nodeType === 3) {
       const p = n.parentElement;
-      if (p && !skip.has(p.tagName)) add(n.nodeValue);
-    } else {
-      for (const a of ["placeholder", "title", "aria-label", "alt"]) {
+      if (p && !skips(p)) add(n.nodeValue);
+    } else if (n.nodeType === 1 && !skips(n)) {
+      for (const a of attrs) {
         const v = n.getAttribute && n.getAttribute(a);
         if (v) add(v);
       }
     }
     n = w.nextNode();
   }
-  return JSON.stringify([...out.entries()].sort((a, b) => b[1] - a[1]));
+  return [...out.entries()].sort((a, b) => b[1] - a[1]);
+})()`;
+
+const DUMP_EXPR = `(() => {
+  if (window.__appZh && typeof window.__appZh.audit === "function") {
+    try { return JSON.stringify({ rows: window.__appZh.audit().remaining }); } catch (e) {}
+  }
+  return JSON.stringify({ rows: ${FALLBACK_SCAN} });
 })()`;
 
 async function dumpOnce() {
@@ -265,7 +284,11 @@ async function dumpOnce() {
       const api = await connect(t.webSocketDebuggerUrl);
       await api.send("Runtime.enable");
       const r = await api.send("Runtime.evaluate", { expression: DUMP_EXPR, returnByValue: true });
-      for (const [s, c] of JSON.parse(r.result.value || "[]")) collected.set(s, (collected.get(s) ?? 0) + c);
+      const parsed = JSON.parse(r.result.value || "{}");
+      for (const row of parsed.rows || []) {
+        if (Array.isArray(row)) collected.set(row[0], (collected.get(row[0]) ?? 0) + row[1]);
+        else collected.set(row, (collected.get(row) ?? 0) + 1);
+      }
       api.ws.close();
     } catch (e) {
       log(`dump failed ${t.id}: ${e.message}`);
@@ -302,6 +325,9 @@ async function verifyOnce() {
 
 /* target id -> { ws, send, scriptId } once attached, null while connecting */
 const attached = new Map();
+/* A socket that neither opens nor errors would hold its target id forever and
+ * the id would never be retried. Give up on the handshake and try again. */
+const ATTACH_TIMEOUT_MS = Number(process.env.APP_ZH_ATTACH_TIMEOUT || 8000);
 
 function attach(t) {
   attached.set(t.id, null);
@@ -319,6 +345,12 @@ function attach(t) {
       }, 10000);
     });
   const conn = { ws, send, scriptId: null, url: t.url };
+  const guard = setTimeout(() => {
+    if (attached.get(t.id) !== null) return;
+    log(`attach timeout ${t.id} after ${ATTACH_TIMEOUT_MS}ms, will retry`);
+    try { ws.close(); } catch {}
+    attached.delete(t.id);
+  }, ATTACH_TIMEOUT_MS);
 
   ws.addEventListener("message", (ev) => {
     let msg;
@@ -331,6 +363,7 @@ function attach(t) {
   });
 
   ws.addEventListener("open", async () => {
+    clearTimeout(guard);
     try {
       await send("Page.enable");
       await send("Runtime.enable");
@@ -346,8 +379,15 @@ function attach(t) {
     }
   });
 
-  ws.addEventListener("close", () => { attached.delete(t.id); log(`detached ${t.id}`); });
-  ws.addEventListener("error", () => {});
+  ws.addEventListener("close", () => {
+    clearTimeout(guard);
+    if (attached.get(t.id) === conn || attached.get(t.id) === null) attached.delete(t.id);
+    log(`detached ${t.id}`);
+  });
+  ws.addEventListener("error", () => {
+    clearTimeout(guard);
+    if (attached.get(t.id) === null) attached.delete(t.id);
+  });
 }
 
 /* Push a freshly loaded pack into every attached page: swap the script that
