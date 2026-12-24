@@ -149,6 +149,19 @@ const recovered = await waitFor(() =>
 );
 ok("recovers once the file is valid again", recovered);
 
+console.log("--- wrong shape ---");
+fs.writeFileSync(path.join(TMP, "dict.json"), "[]");
+const shapeErr = await waitFor(
+  () => fs.existsSync(logPath) && fs.readFileSync(logPath, "utf8").includes("dict.json must be a JSON object")
+);
+ok("array-shaped dict.json is rejected instead of wiping the page", shapeErr);
+ok("injector alive after wrong shape", child.exitCode === null, `exitCode=${child.exitCode}`);
+fs.writeFileSync(path.join(TMP, "dict.json"), JSON.stringify({ Settings: "设置", Save: "保存" }));
+const recoveredShape = await waitFor(() =>
+  received.some((r) => r.m === "Runtime.evaluate" && r.source.includes("__appZh.reload") && r.source.includes("Settings"))
+);
+ok("recovers after the wrong shape is fixed", recoveredShape);
+
 console.log("--- stop ---");
 const pidFile = path.join(TMP, "logs", "injector.pid");
 ok("pid file written by injector", fs.existsSync(pidFile));
@@ -171,6 +184,7 @@ ok("second --stop is a clean no-op", stopAgain.status === 0, `${stopAgain.status
 
 const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
 ok("log records injector start", log.includes("injector started"));
+ok("console shows attach progress when run by hand", out.includes("attached ") && out.includes("injector started"), out.slice(0, 300));
 ok("log records pack change", log.includes("pack changed"));
 
 console.log(`\n${pass} passed, ${fail} failed`);

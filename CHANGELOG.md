@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.7 (2026-12-24)
+
+从干净克隆 + 真实 Electron 应用上跑了一遍，修掉两个会让新用户困惑的点：
+
+- `runtime/inject.mjs`：`dict.json` / `rules.json` 校验形状，`null`、数组这类「能解析但结构不对」的文件会被拒绝并保留上一份词典（之前数组会被当成 0 条词条，界面直接全部退回英文）。
+- `runtime/inject.mjs`：日志同时输出到控制台，手工运行 `node runtime/inject.mjs` 时能看到 attached / pack changed / app unreachable 等状态（之前什么都不打印，连不上也静默退出）。
+- 测试：`test-inject.mjs` 18 → 22 项断言（错误形状、控制台输出）。
+
 ## v0.1.6 (2026-12-24)
 
 - **点原快捷方式也进汉化版**：启动器成功启动后，把桌面 / 开始菜单 / 任务栏里**指向目标应用 exe 的快捷方式**改成经启动器启动（图标与名字不变，IconLocation 仍是原 exe），原始目标记录在 `presets/<preset>/logs/shortcut-backup.tsv`；`start-app.bat uninstall` 一键还原，`install` 立即重定向，`-NoInstall` 可完全跳过；一个现成快捷方式都没有时会在桌面新建一个。

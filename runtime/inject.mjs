@@ -62,7 +62,8 @@ fs.mkdirSync(LOG_DIR, { recursive: true });
 function log(msg) {
   const line = `${new Date().toISOString()}  ${msg}\n`;
   try { fs.appendFileSync(LOG, line); } catch {}
-  if (DUMP || VERIFY || STOP) process.stdout.write(line);
+  /* Run by hand, the console is the only way to tell whether it attached. */
+  process.stdout.write(line);
 }
 
 /* ---------- pid file ---------- */
@@ -149,6 +150,10 @@ function currentSig() {
 function loadPack() {
   const d = JSON.parse(fs.readFileSync(DICT_FILE, "utf8"));
   const r = JSON.parse(fs.readFileSync(RULES_FILE, "utf8"));
+  /* A file that parses but has the wrong shape (null, an array) used to be
+   * accepted and would silently wipe every translation on screen. */
+  if (!d || typeof d !== "object" || Array.isArray(d)) throw new Error('dict.json must be a JSON object of "English": "中文"');
+  if (!Array.isArray(r)) throw new Error('rules.json must be a JSON array of ["regex", "template"]');
   const t = fs.readFileSync(TRANSLATOR, "utf8");
   const p =
     `window.__APP_ZH_DICT = ${jsLiteral(d)};\n` +

@@ -93,7 +93,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 | `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 + 从未命中的词条（`unused`） |
 | `scripts/lint-preset.mjs` | 词典/规则体检：重复 key、未锚定正则、恒等条目、未用捕获组 |
 | `scripts/count.mjs` | 输出实测词条数与规则数，用来核对文档数字 |
-| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 36 项断言 + 注入器端到端 18 项断言（`min-ws` 是假冒 CDP 端点） |
+| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 36 项断言 + 注入器端到端 22 项断言（`min-ws` 是假冒 CDP 端点） |
 | `SECURITY.md` | 调试端口的安全边界，**用前请读** |
 | `docs/how-it-works.md` | 原理、失败模式、被跳过的区域 |
 | `docs/coverage.md` | Capy 0.13.2 的实测覆盖率与「故意不翻」清单 |
