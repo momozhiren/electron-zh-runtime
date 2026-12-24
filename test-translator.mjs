@@ -1,0 +1,197 @@
+import fs from "node:fs";
+import vm from "node:vm";
+
+const src = fs.readFileSync("runtime/translator.js", "utf8");
+
+/* Minimal DOM good enough for the translator's walk/observe path.
+ * Elements need ownerDocument: walk() falls back to root.createTreeWalker
+ * when it is missing, which throws and gets swallowed by start(). */
+function makeEl(tag, attrs = {}) {
+  return {
+    nodeType: 1,
+    tagName: tag,
+    children: [],
+    parentElement: null,
+    ownerDocument: null,
+    _attrs: { ...attrs },
+    isContentEditable: false,
+    value: attrs.value ?? "",
+    getAttribute(n) { return n in this._attrs ? this._attrs[n] : null; },
+    setAttribute(n, v) { this._attrs[n] = v; },
+    hasAttribute(n) { return n in this._attrs; },
+  };
+}
+function makeText(v) {
+  return { nodeType: 3, nodeValue: v, parentElement: null, ownerDocument: null };
+}
+function add(parent, child) {
+  child.parentElement = parent;
+  child.ownerDocument = parent.ownerDocument;
+  parent.children.push(child);
+  return child;
+}
+
+function buildDoc() {
+  const body = makeEl("BODY");
+  const walkAll = (node, visit) => {
+    visit(node);
+    for (const c of node.children || []) walkAll(c, visit);
+  };
+  const document = {
+    title: "Settings",
+    readyState: "complete",
+    body,
+    documentElement: body,
+    createTreeWalker(root) {
+      const out = [];
+      walkAll(root, (n) => out.push(n));
+      let i = 0;
+      return { nextNode() { return i < out.length ? out[i++] : null; } };
+    },
+    addEventListener() {},
+  };
+  body.ownerDocument = document;
+  return document;
+}
+
+function makeWindow(document, dict, rules) {
+  class MutationObserver { constructor(cb) { this.cb = cb; } observe() {} }
+  const win = {
+    document,
+    NodeFilter: { SHOW_ELEMENT: 1, SHOW_TEXT: 4 },
+    MutationObserver,
+    setTimeout: (fn) => { fn(); return 0; },
+    __APP_ZH_DICT: dict,
+    __APP_ZH_RULES: rules,
+  };
+  win.window = win;
+  const ctx = vm.createContext({
+    ...win, console, WeakMap, Map, Set, Object, String, RegExp, JSON,
+    NodeFilter: win.NodeFilter,
+  });
+  vm.runInContext(src, ctx);
+  return win;
+}
+
+function run(dict, rules, setup) {
+  const document = buildDoc();
+  setup(document.body);
+  const win = makeWindow(document, dict, rules);
+  return { document, win };
+}
+
+const texts = (document) => {
+  const out = [];
+  const walk = (n) => {
+    if (n.nodeType === 3) out.push(n.nodeValue);
+    (n.children || []).forEach(walk);
+  };
+  walk(document.body);
+  return out;
+};
+
+let pass = 0;
+let fail = 0;
+const ok = (name, cond, extra = "") => {
+  if (cond) { pass++; console.log("  PASS", name); }
+  else { fail++; console.log("  FAIL", name, "| got:", extra); }
+};
+
+console.log("--- issue 9: long dictionary entries ---");
+const longKey = "A".repeat(200) + " tail";
+{
+  const { document } = run({ [longKey]: "超长词条已翻译" }, [], (b) => add(b, makeText(longKey)));
+  ok("200-char dict key is translated", texts(document)[0] === "超长词条已翻译", texts(document)[0]);
+}
+{
+  const { document } = run({}, [["^(.+)$", "规则命中"]], (b) => add(b, makeText("x".repeat(200))));
+  ok("200-char string does not run rules", texts(document)[0] === "x".repeat(200));
+}
+{
+  const { document } = run({ Short: "短" }, [["^Short$", "规则命中"]], (b) => add(b, makeText("Short")));
+  ok("dict hit wins over rule", texts(document)[0] === "短", texts(document)[0]);
+}
+{
+  /* A rule broad enough to match the translated output would re-translate on the
+   * later sweeps. Anchored English patterns, as rules.json uses, do not. */
+  const { document } = run({ Short: "短" }, [["^(.+)$", "规则命中"]], (b) => add(b, makeText("Short")));
+  ok("catch-all rule re-translates on resweep (pre-existing)", texts(document)[0] === "规则命中", texts(document)[0]);
+}
+
+console.log("--- issue 2: reload / revert ---");
+{
+  const document = buildDoc();
+  add(document.body, makeText("Settings"));
+  add(document.body, makeText("Save"));
+  const win = makeWindow(document, { Settings: "设置", Save: "保存" }, []);
+  ok("initial translate", texts(document).join("|") === "设置|保存", texts(document).join("|"));
+  ok("size reported", win.__appZh.size === 2, String(win.__appZh.size));
+
+  win.__appZh.reload({ Settings: "设置", Save: "保存", Delete: "删除" }, []);
+  ok("reload re-translates with new dict", texts(document).join("|") === "设置|保存", texts(document).join("|"));
+  ok("size updated after reload", win.__appZh.size === 3, String(win.__appZh.size));
+
+  const appNode = makeText("设置");
+  add(document.body, appNode);
+  win.__appZh.reload({ Settings: "设置" }, []);
+  ok("app-written node not reverted", texts(document)[2] === "设置", texts(document).join("|"));
+  ok("size follows reload", win.__appZh.size === 1, String(win.__appZh.size));
+}
+{
+  const document = buildDoc();
+  const node = add(document.body, makeText("Settings"));
+  const win = makeWindow(document, { Settings: "设置" }, []);
+  node.nodeValue = "Renamed";
+  win.__appZh.reload({}, []);
+  ok("node rewritten by app is left alone", texts(document)[0] === "Renamed", texts(document)[0]);
+}
+
+console.log("--- baseline behaviour unchanged ---");
+{
+  const { document } = run({ Settings: "设置" }, [["^Edit shortcut for (.+)$", "编辑快捷键：$1"]], (b) => {
+    add(b, makeText("Settings"));
+    add(b, makeText("Edit shortcut for New thread"));
+    add(add(b, makeEl("CODE")), makeText("Settings"));
+    add(add(b, makeEl("DIV", { class: "monaco-editor" })), makeText("Settings"));
+    const ce = add(b, makeEl("DIV"));
+    ce.isContentEditable = true;
+    add(ce, makeText("Settings"));
+  });
+  const t = texts(document);
+  ok("plain text translated", t[0] === "设置", t[0]);
+  ok("rule applied", t[1] === "编辑快捷键：New thread", t[1]);
+  ok("code block skipped", t[2] === "Settings", t[2]);
+  ok("monaco skipped", t[3] === "Settings", t[3]);
+  ok("contenteditable skipped", t[4] === "Settings", t[4]);
+}
+{
+  const { document } = run({ Save: "保存" }, [], (b) => {
+    add(b, makeText("Save?"));
+    add(b, makeText("Save:"));
+    add(b, makeText("  Save  "));
+  });
+  const t = texts(document);
+  ok("suffix ? mapped", t[0] === "保存？", t[0]);
+  ok("suffix : mapped", t[1] === "保存：", t[1]);
+  ok("surrounding whitespace preserved", t[2] === "  保存  ", JSON.stringify(t[2]));
+}
+{
+  const { document } = run({ Settings: "设置" }, [], (b) => {
+    const i = add(b, makeEl("INPUT", { type: "submit", value: "Settings" }));
+    i.value = "Settings";
+    add(b, makeEl("DIV", { title: "Settings" }));
+  });
+  ok("input value translated", document.body.children[0].value === "设置", document.body.children[0].value);
+  ok("title attribute translated", document.body.children[1].getAttribute("title") === "设置");
+}
+{
+  const { document } = run({ Settings: "Settings" }, [], (b) => add(b, makeText("Settings")));
+  ok("identity entry does not loop", texts(document)[0] === "Settings", texts(document)[0]);
+}
+{
+  const { document } = run({}, [], (b) => add(b, makeText("Unknown string")));
+  ok("unknown string untouched", texts(document)[0] === "Unknown string");
+}
+
+console.log(`\n${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

@@ -1,5 +1,21 @@
 # Changelog
 
+## v0.1.3 (2026-12-24)
+
+代码审阅修复（5 个问题）：
+
+- `runtime/start-app.ps1`：调试端口不再写死 9229，改为从 9229 起找空闲端口并校验监听进程归属目标应用；
+  端口被其他程序占用时换端口重试，不再把词典注入外部 Chromium
+- `runtime/inject.mjs`：词典 / 规则 / 引擎支持热重载（按 mtime+size 监听、原子替换 pack、
+  撤换 `addScriptToEvaluateOnNewDocument` 再注册、页面侧 `reload()` 先还原再重译）；
+  新增 `--stop`、`--expect <正则>`、`--idle <n>`；连续无法连接调式端口时自动退出并清理 pid 文件
+- `runtime/inject.mjs`：启动时校验 Node 主版本 ≥ 22（依赖全局 `WebSocket`），低于该版本直接报错
+- `runtime/start-app.ps1`：`Ensure-Node` 同样检查 Node 版本，太旧则走便携版下载
+- `runtime/translator.js`：新增 `reload()` 与 `revertAll()`（WeakMap 记录本引擎写过的值，只还原仍等于该值的节点）；
+  长度上限只作用于正则规则，词典精确命中不再受 160 字符限制；`walk()` 异常写入 `window.__appZhErrors` 便于排查
+- `runtime/start-app.bat`：新增 `stop` 子命令
+- 新增零依赖测试 `test-translator.mjs`（23 项断言）、`test-inject.mjs`（17 项断言）与 `min-ws.mjs`
+
 ## v0.1.2 (2026-12-24)
 
 - `runtime/start-app.ps1`：**零依赖启动** —— 系统有 `node` 就直接用；没有就自动下载便携版

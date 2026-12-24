@@ -9,7 +9,8 @@ param(
   [Parameter(Mandatory = $true)][string]$App,
   [string]$Preset = 'capy',
   [int]$Port = 9229,
-  [string]$NodeZip = ''
+  [string]$NodeZip = '',
+  [switch]$Stop
 )
 
 $ErrorActionPreference = 'Continue'
@@ -24,6 +25,8 @@ $NodeDir = Join-Path $Root 'runtime\node'
 $LogDir = Join-Path $PresetDir 'logs'
 $Log = Join-Path $LogDir 'launch.log'
 $PidFile = Join-Path $LogDir 'injector.pid'
+# inject.mjs uses the global WebSocket API, stable from Node 22.
+$MinNodeMajor = 22
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 
 function Log([string]$m) {
@@ -41,23 +44,79 @@ function PortOpen([int]$p) {
   } catch { return $false } finally { if ($c) { try { $c.Close() } catch {} } }
 }
 
+# Owner pid of whatever is listening on the port, 0 when nothing is.
+function PortOwner([int]$p) {
+  try {
+    $c = Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if ($c) { return [int]$c.OwningProcess }
+  } catch {}
+  return 0
+}
+
+# First free port at or above $start. A port held by another program is skipped
+# rather than reused, so the injector can never attach to a foreign browser.
+function Find-FreePort([int]$start, [int]$span = 50) {
+  for ($p = $start; $p -lt ($start + $span); $p++) {
+    if (-not (PortOpen $p)) { return $p }
+  }
+  return 0
+}
+
+# True when the listening process is the target app (or one of its children).
+function PortOwnedByApp([int]$p, [string]$name) {
+  $owner = PortOwner $p
+  if ($owner -eq 0) { return $false }
+  try {
+    $proc = Get-Process -Id $owner -ErrorAction SilentlyContinue
+    if (-not $proc) { return $false }
+    if ($proc.ProcessName -eq $name) { return $true }
+    # Electron helpers keep the parent's name; walk up once before giving up.
+    $parentId = (Get-CimInstance Win32_Process -Filter "ProcessId=$owner" -ErrorAction SilentlyContinue).ParentProcessId
+    if ($parentId) {
+      $parent = Get-Process -Id $parentId -ErrorAction SilentlyContinue
+      if ($parent -and $parent.ProcessName -eq $name) { return $true }
+    }
+  } catch {}
+  return $false
+}
+
 function Find-LocalNode {
   $cached = Get-ChildItem -Path $NodeDir -Recurse -Filter 'node.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($cached) { return $cached.FullName }
   return $null
 }
 
-# Returns a node.exe path: system node first, then the portable copy in runtime\node,
-# and only if neither exists downloads the pinned portable zip (checked by SHA256).
+# Major version of a node.exe, 0 when it cannot be read.
+function Node-Major([string]$exe) {
+  try {
+    $v = & $exe -p 'process.versions.node' 2>$null
+    if ($v) { return [int](([string]$v).Trim().Split('.')[0]) }
+  } catch {}
+  return 0
+}
+
+# A node.exe is usable only when it is new enough for inject.mjs.
+function Usable-Node([string]$exe) {
+  if (-not $exe) { return $false }
+  $maj = Node-Major $exe
+  if ($maj -ge $MinNodeMajor) { return $true }
+  if ($maj -gt 0) { Log "skipping node $maj at $exe (need >= $MinNodeMajor)" }
+  return $false
+}
+
+# Returns a node.exe path that is new enough for inject.mjs: system node first,
+# then the portable copy in runtime\node, and only if neither qualifies downloads
+# the pinned portable zip (checked by SHA256).
 function Ensure-Node {
   $cmd = Get-Command node -ErrorAction SilentlyContinue
-  if ($cmd) { return $cmd.Source }
-  foreach ($p in @((Join-Path ${env:ProgramFiles} 'nodejs\node.exe'), '/usr/local/bin/node', '/opt/homebrew/bin/node')) {
-    if (Test-Path $p) { return $p }
+  if ($cmd -and (Usable-Node $cmd.Source)) { return $cmd.Source }
+  foreach ($p in @((Join-Path ${env:ProgramFiles} 'nodejs\node.exe'))) {
+    if ((Test-Path $p) -and (Usable-Node $p)) { return $p }
   }
 
   $local = Find-LocalNode
-  if ($local) { return $local }
+  if ($local -and (Usable-Node $local)) { return $local }
 
   New-Item -ItemType Directory -Force -Path $NodeDir | Out-Null
   $zip = if ($NodeZip -and (Test-Path $NodeZip)) { $NodeZip } else { Join-Path $NodeDir $NodeZipName }
@@ -89,8 +148,25 @@ function Ensure-Node {
     return $null
   }
   $found = Find-LocalNode
-  if ($found) { Log "portable Node ready: $found" }
-  return $found
+  if ($found -and (Usable-Node $found)) {
+    Log "portable Node ready: $found"
+    return $found
+  }
+  Log 'WARN: portable Node did not pass the version check'
+  return $null
+}
+
+$inj = Join-Path $Root 'runtime\inject.mjs'
+
+# -Stop: hand the shutdown to inject.mjs, which owns the pid file. Checked before
+# the app path so `start-app.bat stop` does not need a real exe.
+if ($Stop) {
+  $node = Ensure-Node
+  if (-not $node) { Log 'ABORT: no usable node.exe, cannot stop the injector'; exit 1 }
+  $env:APP_ZH_HOME = $PresetDir
+  & $node $inj --stop
+  Log 'stop requested'
+  exit 0
 }
 
 if (-not (Test-Path $App)) { Log "ABORT: app not found: $App"; exit 1 }
@@ -117,45 +193,69 @@ function Stop-App {
 
 Stop-App
 
+# Never reuse a port that something else already holds: the injector would
+# attach to that program instead of the target app.
+$Port = Find-FreePort $Port
+if ($Port -eq 0) { Log 'ABORT: no free debug port in range'; exit 1 }
+
 $ready = $false
 for ($attempt = 1; $attempt -le 3 -and -not $ready; $attempt++) {
   Log "starting $AppName with remote debugging on port $Port (attempt $attempt)"
   Start-Process -FilePath $App -ArgumentList "--remote-debugging-address=127.0.0.1", "--remote-debugging-port=$Port" -WorkingDirectory (Split-Path $App)
+  $opened = $false
   for ($i = 0; $i -lt 40; $i++) {
-    if (PortOpen $Port) { $ready = $true; break }
+    if (PortOpen $Port) { $opened = $true; break }
     Start-Sleep -Milliseconds 500
   }
-  if (-not $ready) { Log "attempt $attempt - port $Port stayed closed"; Stop-App }
+  if (-not $opened) {
+    Log "attempt $attempt - port $Port stayed closed"
+    Stop-App
+    continue
+  }
+  # The port is up, but it has to be our app that owns it.
+  if (PortOwnedByApp $Port $AppName) {
+    $ready = $true
+  } else {
+    $owner = PortOwner $Port
+    Log "attempt $attempt - port $Port is held by pid $owner, not $AppName; refusing to inject"
+    Stop-App
+    $Port = Find-FreePort ($Port + 1)
+    if ($Port -eq 0) { Log 'ABORT: no free debug port in range'; exit 1 }
+  }
 }
 
 if (-not $ready) { Log 'WARN: debug port never opened; the app runs untranslated'; exit 1 }
-Log 'debug port is open'
+Log "debug port is open on $Port and owned by $AppName"
 
 $node = Ensure-Node
-if (-not $node) { Log 'WARN: node.exe not found, cannot start the injector'; exit 1 }
+if (-not $node) { Log "WARN: no node.exe >= $MinNodeMajor, cannot start the injector"; exit 1 }
 
-$alive = $false
+# An injector from a previous run may still be attached to an old port; it is
+# stopped so the new one starts clean.
 if (Test-Path $PidFile) {
   $oldPid = (Get-Content -LiteralPath $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
   if ($oldPid) {
     $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
-    if ($proc -and $proc.ProcessName -eq 'node') { $alive = $true; Log "injector already running (pid $oldPid)" }
+    if ($proc -and $proc.ProcessName -eq 'node') {
+      Log "stopping previous injector (pid $oldPid)"
+      $env:APP_ZH_HOME = $PresetDir
+      & $node $inj --stop | Out-Null
+      Start-Sleep -Seconds 1
+    }
   }
 }
-if (-not $alive) {
-  $env:APP_ZH_PORT = "$Port"
-  $env:APP_ZH_HOME = $PresetDir
-  $inj = Join-Path $Root 'runtime\inject.mjs'
-  $p = Start-Process -FilePath $node -ArgumentList "`"$inj`"" -WindowStyle Hidden -PassThru
-  Set-Content -LiteralPath $PidFile -Value $p.Id -Encoding ASCII
-  Log "injector started (pid $($p.Id), port $Port, preset $Preset)"
-}
+
+$env:APP_ZH_PORT = "$Port"
+$env:APP_ZH_HOME = $PresetDir
+$p = Start-Process -FilePath $node -ArgumentList "`"$inj`"" -WindowStyle Hidden -PassThru
+Set-Content -LiteralPath $PidFile -Value $p.Id -Encoding ASCII
+Log "injector started (pid $($p.Id), port $Port, preset $Preset)"
 
 Start-Sleep -Seconds 10
 try {
   $env:APP_ZH_PORT = "$Port"
   $env:APP_ZH_HOME = $PresetDir
-  & $node (Join-Path $Root 'runtime\inject.mjs') --verify | Out-Null
+  & $node $inj --verify | Out-Null
   Log 'verification written to logs/verify.json'
 } catch { Log "verify failed: $($_.Exception.Message)" }
 

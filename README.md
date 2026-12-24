@@ -47,13 +47,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 启动器做的事：
 
 1. 关掉正在运行的实例（Electron 单实例锁，运行中无法注入）；
-2. 确认调试端口已释放，带 `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<端口>` 启动；
-3. 轮询端口，**打不开会自动重试**（最多 3 次，实测偶发端口残留会失败一次）；
-4. 后台拉起 `runtime/inject.mjs`，10 秒后写一份自检结果到 `logs/verify.json`。
+2. **从 9229 起找一个空闲端口**，并校验监听该端口的是不是目标应用（Electron 辅助进程持有端口时会向上查父进程）；
+   端口被别的程序占着就换下一个，不会把词典注进别人的 Chromium；
+3. 带 `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<端口>` 启动，轮询端口，**打不开自动重试**
+   （最多 3 次，实测偶发端口残留会失败一次）；
+4. 停掉上一个注入器、启动新的，10 秒后写一份自检结果到 `logs/verify.json`。
 
-**不需要预先装 Node.js**：启动器会先找系统里的 `node`（PATH、`Program Files\nodejs` 都算），
-没有的话自动下载官方便携包 `node-v26.15.1-win-x64.zip`（约 40 MB，校验 SHA256）解压到
-`runtime\node\` 里用；下载源优先用本仓库的 Release 附件，失败再退回 nodejs.org。
+停止汉化：`.\runtime\start-app.bat stop [preset]`（或 `node runtime\inject.mjs --stop`）。
+应用关掉 30 秒后注入器也会自己退出并清理 pid 文件。
+
+**不需要预先装 Node.js**：启动器会先找系统里的 `node`（PATH、`Program Files\nodejs` 都算，
+且版本要 ≥ 22，因为注入器依赖全局 `WebSocket`），没有或太旧就自动下载官方便携包
+`node-v26.15.1-win-x64.zip`（约 40 MB，校验 SHA256）解压到 `runtime\node\` 里用；
+下载源优先用本仓库的 Release 附件，失败再退回 nodejs.org。
 想完全离线：把 zip 放到 `runtime\node\` 或加 `-NodeZip <路径>`，脚本会跳过下载直接解压。
 （解压出来的目录已加进 `.gitignore`。）
 
@@ -63,12 +69,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 
 | 路径 | 说明 |
 |---|---|
-| `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、`--dump` / `--verify` |
-| `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver（零依赖，约 150 行） |
-| `runtime/start-app.ps1` / `.bat` | 启动器：关旧实例、带端口启动、端口重试、拉起注入器、自检 |
+| `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、词典热重载、`--dump` / `--verify` / `--stop` / `--expect` / `--idle` |
+| `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver + `reload()`（零依赖） |
+| `runtime/start-app.ps1` / `.bat` | 启动器：关旧实例、找空闲端口、校验端口归属、拉起注入器、自检、`stop` 子命令 |
 | `presets/capy/dict.json` | Capy 0.13.x 词典，1977 条，按英文原文大小写精确匹配 |
 | `presets/capy/rules.json` | 29 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
 | `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 |
+| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 23 项断言 + 注入器端到端 17 项断言（`min-ws` 是假冒 CDP 端点） |
 | `docs/how-it-works.md` | 原理、失败模式、被跳过的区域 |
 | `docs/coverage.md` | Capy 0.13.2 的实测覆盖率与「故意不翻」清单 |
 
@@ -77,7 +84,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 1. 复制 `presets/capy` 成 `presets/yourapp`；
 2. 用 `node runtime/inject.mjs --dump`（应用在跑的时候）导出界面上还没翻译的英文 → `logs/dom-strings.json`；
 3. 在 `dict.json` 里补 `"English": "中文"`，动态句式写进 `rules.json`；
-4. 重新用启动器打开，词典即时生效，无需重启注入器（每次注入都会重读）。
+4. **不用重启**：注入器每 2 秒检查一次 dict / rules / translator 的修改时间和大小，变了就热重载
+   （先撤掉旧注入脚本再挂新的，页面里的 `reload()` 会还原上轮改写并重译）；JSON 写坏时保留旧词典继续跑。
 
 ## 已知限制
 

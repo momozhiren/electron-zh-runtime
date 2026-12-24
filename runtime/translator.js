@@ -16,18 +16,30 @@
   var SKIP_CLASS = ["cm-editor", "monaco-editor", "xterm", "prose", "markdown", "hljs", "shiki", "katex", "mermaid"];
   var ATTRS = ["placeholder", "title", "aria-label", "aria-description", "aria-placeholder", "alt"];
   var norm = function (s) { return String(s).replace(/\s+/g, " ").trim(); };
+  /* Rules are regexes, so long strings are capped before they run. Exact
+   * dictionary hits are a hash lookup and are allowed at any length. */
+  var MAX_RULE_LEN = 160;
 
-  var map = Object.create(null);
-  for (var k in DICT) {
-    if (!DICT[k]) continue;
-    var key = norm(k);
-    if (key) map[key] = DICT[k];
+  function buildMap(d) {
+    var m = Object.create(null);
+    for (var k in d) {
+      if (!d[k]) continue;
+      var key = norm(k);
+      if (key) m[key] = d[k];
+    }
+    return m;
   }
 
-  var rules = [];
-  for (var i = 0; i < RAW_RULES.length; i++) {
-    try { rules.push({ re: new RegExp(RAW_RULES[i][0]), zh: RAW_RULES[i][1] }); } catch (e) {}
+  function buildRules(raw) {
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+      try { out.push({ re: new RegExp(raw[i][0]), zh: raw[i][1] }); } catch (e) {}
+    }
+    return out;
   }
+
+  var map = buildMap(DICT);
+  var rules = buildRules(RAW_RULES);
 
   var suffixRe = /^(.*?)([:：?？!！.。…]+)$/;
 
@@ -48,9 +60,10 @@
 
   function lookup(raw) {
     var t = norm(raw);
-    if (!t || t.length > 160) return null;
+    if (!t) return null;
     var hit = map[t];
     if (hit) return hit;
+    if (t.length > MAX_RULE_LEN) return null;
     var r = applyRules(t);
     if (r) return r;
     var m = suffixRe.exec(t);
@@ -77,6 +90,12 @@
 
   var stats = { text: 0, attr: 0 };
 
+  /* What this engine wrote, so a dictionary reload can undo it. Only the exact
+   * value we produced is reverted; if the app has since rewritten the node we
+   * leave it alone instead of restoring a stale original. */
+  var wroteText = new WeakMap();
+  var wroteAttrs = new WeakMap();
+
   function translateTextNode(node) {
     var raw = node.nodeValue;
     if (!raw || !raw.trim()) return;
@@ -87,6 +106,7 @@
     var tail = /\s*$/.exec(raw)[0];
     var next = lead + v + tail;
     if (next === raw) return;
+    wroteText.set(node, { from: raw, to: next });
     node.nodeValue = next;
     stats.text++;
   }
@@ -97,13 +117,26 @@
       var val = el.getAttribute(ATTRS[i]);
       if (!val) continue;
       var v = lookup(val);
-      if (v && v !== val) { el.setAttribute(ATTRS[i], v); stats.attr++; }
+      if (v && v !== val) {
+        var rec = wroteAttrs.get(el);
+        if (!rec) { rec = {}; wroteAttrs.set(el, rec); }
+        if (!(ATTRS[i] in rec)) rec[ATTRS[i]] = { from: val, to: v };
+        el.setAttribute(ATTRS[i], v);
+        stats.attr++;
+      }
     }
     if (el.tagName === "INPUT") {
       var type = (el.getAttribute("type") || "").toLowerCase();
       if (type === "submit" || type === "button") {
-        var v2 = lookup(el.value);
-        if (v2) { el.value = v2; stats.attr++; }
+        var rawValue = el.value;
+        var v2 = lookup(rawValue);
+        if (v2 && v2 !== rawValue) {
+          var rec2 = wroteAttrs.get(el);
+          if (!rec2) { rec2 = {}; wroteAttrs.set(el, rec2); }
+          if (!("value" in rec2)) rec2["value"] = { from: rawValue, to: v2 };
+          el.value = v2;
+          stats.attr++;
+        }
       }
     }
   }
@@ -128,7 +161,45 @@
     if (v && document.title !== v) document.title = v;
   }
 
+  /* Undo everything this engine wrote, so a dictionary reload starts from the
+   * app's own text. Nodes the app has rewritten since are left untouched. */
+  function revertAll() {
+    var root = document.body || document.documentElement;
+    if (!root) return 0;
+    var n = 0;
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
+    var node = walker.nextNode();
+    while (node) {
+      if (node.nodeType === 3) {
+        var rec = wroteText.get(node);
+        if (rec && node.nodeValue === rec.to) { node.nodeValue = rec.from; n++; }
+      } else {
+        var arec = wroteAttrs.get(node);
+        if (arec) {
+          for (var a in arec) {
+            var cur = a === "value" ? node.value : node.getAttribute(a);
+            if (cur === arec[a].to) {
+              if (a === "value") node.value = arec[a].from;
+              else node.setAttribute(a, arec[a].from);
+              n++;
+            }
+          }
+        }
+      }
+      node = walker.nextNode();
+    }
+    wroteText = new WeakMap();
+    wroteAttrs = new WeakMap();
+    return n;
+  }
+
   var queued = null;
+  function noteError(e) {
+    try {
+      var errs = window.__appZhErrors || (window.__appZhErrors = []);
+      if (errs.length < 50) errs.push(String((e && e.message) || e));
+    } catch (e2) {}
+  }
   function schedule(root) {
     if (queued) { queued.push(root); return; }
     queued = [root];
@@ -136,9 +207,9 @@
       var roots = queued;
       queued = null;
       for (var i = 0; i < roots.length; i++) {
-        try { walk(roots[i]); } catch (e) {}
+        try { walk(roots[i]); } catch (e) { noteError(e); }
       }
-      try { translateTitle(); } catch (e) {}
+      try { translateTitle(); } catch (e) { noteError(e); }
     }, 0);
   }
 
@@ -180,7 +251,22 @@
     rules: rules.length,
     stats: stats,
     lookup: lookup,
+    errors: function () { return window.__appZhErrors || []; },
     refresh: function () { schedule(document.body || document.documentElement); },
+    /* Full reload: swap dictionary and rules, undo the previous pass, re-translate.
+     * Called by the injector when dict.json / rules.json change on disk. */
+    reload: function (d, r) {
+      if (d) map = buildMap(d);
+      if (r) rules = buildRules(r);
+      window.__appZh.size = Object.keys(map).length;
+      window.__appZh.rules = rules.length;
+      stats.text = 0;
+      stats.attr = 0;
+      try { revertAll(); } catch (e) {}
+      schedule(document.body || document.documentElement);
+      return { size: window.__appZh.size, rules: window.__appZh.rules, reverted: true };
+    },
+    /* Incremental merge, kept for callers that only add entries. */
     setDict: function (d) {
       for (var key2 in d) { if (d[key2]) map[norm(key2)] = d[key2]; }
       window.__appZh.size = Object.keys(map).length;

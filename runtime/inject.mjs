@@ -3,45 +3,192 @@
  *   node inject.mjs                 keep translating (long running)
  *   node inject.mjs --dump          write the untranslated on-screen strings to logs/dom-strings.json
  *   node inject.mjs --verify        write what the page reports to logs/verify.json
+ *   node inject.mjs --stop          stop the injector recorded in logs/injector.pid
  *
- * Port comes from APP_ZH_PORT (default 9229). Dictionary and rules are read from
- * this folder: dict.json and rules.json.
+ * Port comes from --port or APP_ZH_PORT (default 9229). Dictionary and rules are read from
+ * this folder: dict.json and rules.json, and are re-read whenever they change on disk.
+ *
+ * Optional:
+ *   --expect <regex>   only attach to pages whose url or title matches (APP_ZH_EXPECT)
+ *   --idle <n>         exit after n consecutive failed polls (APP_ZH_IDLE_LIMIT, default 15)
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+/* Global WebSocket is stable from Node 22. Fail loudly instead of throwing
+ * ReferenceError deep inside the first attach. */
+const NODE_MAJOR = Number(process.versions.node.split(".")[0]);
+if (NODE_MAJOR < 22) {
+  console.error(`inject.mjs needs Node 22 or newer (global WebSocket); this is ${process.versions.node}`);
+  process.exit(1);
+}
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIR = process.env.APP_ZH_HOME || HERE;
 const TRANSLATOR = path.join(HERE, "translator.js");
+const DICT_FILE = path.join(DIR, "dict.json");
+const RULES_FILE = path.join(DIR, "rules.json");
 const LOG_DIR = path.join(DIR, "logs");
 const LOG = path.join(LOG_DIR, "inject.log");
-const PORT = Number(process.env.APP_ZH_PORT || 9229);
-const DUMP = process.argv.includes("--dump");
-const VERIFY = process.argv.includes("--verify");
+const PID_FILE = path.join(LOG_DIR, "injector.pid");
+
+const argv = process.argv.slice(2);
+const flag = (n) => argv.includes(n);
+const opt = (n) => {
+  const i = argv.indexOf(n);
+  return i > -1 && argv[i + 1] !== undefined ? argv[i + 1] : undefined;
+};
+
+const PORT = Number(opt("--port") || process.env.APP_ZH_PORT || 9229);
+const DUMP = flag("--dump");
+const VERIFY = flag("--verify");
+const STOP = flag("--stop");
+const EXPECT = opt("--expect") || process.env.APP_ZH_EXPECT || "";
+const IDLE_LIMIT = Number(opt("--idle") || process.env.APP_ZH_IDLE_LIMIT || 15);
+
+let expectRe = null;
+if (EXPECT) {
+  try {
+    expectRe = new RegExp(EXPECT);
+  } catch (e) {
+    console.error(`bad --expect regex: ${e.message}`);
+    process.exit(1);
+  }
+}
 
 fs.mkdirSync(LOG_DIR, { recursive: true });
 
 function log(msg) {
   const line = `${new Date().toISOString()}  ${msg}\n`;
   try { fs.appendFileSync(LOG, line); } catch {}
-  if (DUMP || VERIFY) process.stdout.write(line);
+  if (DUMP || VERIFY || STOP) process.stdout.write(line);
 }
 
-const dict = JSON.parse(fs.readFileSync(path.join(DIR, "dict.json"), "utf8"));
-const rules = JSON.parse(fs.readFileSync(path.join(DIR, "rules.json"), "utf8"));
-const translator = fs.readFileSync(TRANSLATOR, "utf8");
-const preload =
-  `window.__APP_ZH_DICT = ${JSON.stringify(dict)};\n` +
-  `window.__APP_ZH_RULES = ${JSON.stringify(rules)};\n` +
-  translator;
+/* ---------- pid file ---------- */
+
+function readPid() {
+  try {
+    const n = Number(String(fs.readFileSync(PID_FILE, "utf8")).trim().split(/\r?\n/)[0]);
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writePid() {
+  try { fs.writeFileSync(PID_FILE, `${process.pid}\n`); } catch {}
+}
+
+function cleanupPid() {
+  try {
+    if (readPid() === process.pid) fs.unlinkSync(PID_FILE);
+  } catch {}
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function stopInjector() {
+  const pid = readPid();
+  if (!pid) {
+    log("stop: no pid file, nothing to do");
+    return 0;
+  }
+  if (pid === process.pid) {
+    log("stop: pid file points at this process, refusing");
+    return 1;
+  }
+  try {
+    process.kill(pid, 0);
+  } catch {
+    log(`stop: pid ${pid} is not running, removing stale pid file`);
+    try { fs.unlinkSync(PID_FILE); } catch {}
+    return 0;
+  }
+  try {
+    process.kill(pid, "SIGTERM");
+    log(`stop: sent SIGTERM to pid ${pid}`);
+  } catch (e) {
+    log(`stop: failed to signal pid ${pid}: ${e.message}`);
+    return 1;
+  }
+  /* On Windows process.kill maps SIGTERM to TerminateProcess, so the target
+   * never runs its own cleanup. Wait for it to go away and reclaim the pid
+   * file here. */
+  for (let i = 0; i < 50; i++) {
+    await sleep(100);
+    try { process.kill(pid, 0); } catch { break; }
+  }
+  try { fs.unlinkSync(PID_FILE); } catch {}
+  log(`stop: injector ${pid} stopped`);
+  return 0;
+}
+
+/* ---------- dictionary pack (hot reloadable) ---------- */
+
+const jsLiteral = (v) => JSON.stringify(v).replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
+
+let dict = {};
+let rules = [];
+let preload = "";
+let packSig = "";
+
+function fileSig(f) {
+  try {
+    const s = fs.statSync(f);
+    return `${s.mtimeMs}:${s.size}`;
+  } catch {
+    return "-";
+  }
+}
+
+function currentSig() {
+  return [fileSig(DICT_FILE), fileSig(RULES_FILE), fileSig(TRANSLATOR)].join("|");
+}
+
+function loadPack() {
+  const d = JSON.parse(fs.readFileSync(DICT_FILE, "utf8"));
+  const r = JSON.parse(fs.readFileSync(RULES_FILE, "utf8"));
+  const t = fs.readFileSync(TRANSLATOR, "utf8");
+  const p =
+    `window.__APP_ZH_DICT = ${jsLiteral(d)};\n` +
+    `window.__APP_ZH_RULES = ${jsLiteral(r)};\n` +
+    t;
+  /* Assign only after every file parsed, so a half-written dict.json cannot
+   * leave a mixed old/new pack in place. */
+  dict = d;
+  rules = r;
+  preload = p;
+  packSig = currentSig();
+}
+
+function packChanged() {
+  return currentSig() !== packSig;
+}
+
+function reloadExpr() {
+  return (
+    `(() => { if (window.__appZh && typeof window.__appZh.reload === "function") ` +
+    `{ return JSON.stringify(window.__appZh.reload(${jsLiteral(dict)}, ${jsLiteral(rules)})); } ` +
+    `return "no-reload"; })()`
+  );
+}
+
+/* ---------- CDP plumbing ---------- */
 
 async function listTargets() {
   const res = await fetch(`http://127.0.0.1:${PORT}/json/list`, { signal: AbortSignal.timeout(2500) });
   if (!res.ok) throw new Error(`list ${res.status}`);
   return res.json();
+}
+
+function matchesExpect(t) {
+  if (!expectRe) return true;
+  try {
+    return expectRe.test(t.url || "") || expectRe.test(t.title || "");
+  } catch {
+    return true;
+  }
 }
 
 function connect(url) {
@@ -77,11 +224,15 @@ function connect(url) {
   });
 }
 
+/* Long strings are included so a dictionary entry longer than the engine's
+ * rule cap can still be discovered here. */
+const DUMP_MAX_LEN = 400;
+
 const DUMP_EXPR = `(() => {
   const out = new Map();
   const add = (s) => {
     const t = String(s || "").replace(/\\s+/g, " ").trim();
-    if (!t || t.length > 160) return;
+    if (!t || t.length > ${DUMP_MAX_LEN}) return;
     if (!/[A-Za-z]{2}/.test(t)) return;
     if (/[\\u4e00-\\u9fff]/.test(t)) return;
     if (/^[-\\d\\s.,%:/+]+$/.test(t)) return;
@@ -107,7 +258,7 @@ const DUMP_EXPR = `(() => {
 
 async function dumpOnce() {
   const targets = await listTargets();
-  const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl && matchesExpect(t));
   const collected = new Map();
   for (const t of pages) {
     try {
@@ -127,7 +278,7 @@ async function dumpOnce() {
 
 async function verifyOnce() {
   const targets = await listTargets();
-  const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+  const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl && matchesExpect(t));
   const results = [];
   for (const t of pages) {
     try {
@@ -149,6 +300,7 @@ async function verifyOnce() {
   return results;
 }
 
+/* target id -> { ws, send, scriptId } once attached, null while connecting */
 const attached = new Map();
 
 function attach(t) {
@@ -166,6 +318,7 @@ function attach(t) {
         if (pending.has(msgId)) { pending.delete(msgId); rej(new Error(`timeout ${method}`)); }
       }, 10000);
     });
+  const conn = { ws, send, scriptId: null, url: t.url };
 
   ws.addEventListener("message", (ev) => {
     let msg;
@@ -181,10 +334,11 @@ function attach(t) {
     try {
       await send("Page.enable");
       await send("Runtime.enable");
-      await send("Page.addScriptToEvaluateOnNewDocument", { source: preload });
+      const added = await send("Page.addScriptToEvaluateOnNewDocument", { source: preload });
+      conn.scriptId = added && added.identifier ? added.identifier : null;
       await send("Runtime.evaluate", { expression: preload, returnByValue: true });
       log(`attached ${t.id} ${t.url}`);
-      attached.set(t.id, ws);
+      attached.set(t.id, conn);
     } catch (e) {
       log(`attach failed ${t.id}: ${e.message}`);
       try { ws.close(); } catch {}
@@ -196,27 +350,86 @@ function attach(t) {
   ws.addEventListener("error", () => {});
 }
 
+/* Push a freshly loaded pack into every attached page: swap the script that
+ * runs on new documents, then reload the live one. */
+async function reloadAll() {
+  for (const [tid, conn] of attached) {
+    if (!conn) continue;
+    try {
+      if (conn.scriptId) {
+        try { await conn.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: conn.scriptId }); } catch {}
+      }
+      const added = await conn.send("Page.addScriptToEvaluateOnNewDocument", { source: preload });
+      conn.scriptId = added && added.identifier ? added.identifier : null;
+      const res = await conn.send("Runtime.evaluate", { expression: reloadExpr(), returnByValue: true });
+      log(`reloaded ${tid} -> ${res && res.result ? res.result.value : "?"}`);
+    } catch (e) {
+      log(`reload failed ${tid}: ${e.message}`);
+    }
+  }
+}
+
 async function loop() {
-  log(`injector started (${Object.keys(dict).length} entries, ${rules.length} rules, port ${PORT})`);
+  writePid();
+  process.on("exit", cleanupPid);
+  for (const sig of ["SIGINT", "SIGTERM"]) {
+    process.on(sig, () => { cleanupPid(); process.exit(0); });
+  }
+  log(
+    `injector started (pid ${process.pid}, ${Object.keys(dict).length} entries, ${rules.length} rules, port ${PORT}` +
+      `${EXPECT ? `, expect ${EXPECT}` : ""})`
+  );
   let lastSig = "";
+  let idle = 0;
   while (true) {
     try {
       const targets = await listTargets();
-      const pages = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+      const all = targets.filter((t) => t.type === "page" && t.webSocketDebuggerUrl);
+      const pages = all.filter(matchesExpect);
+      if (expectRe && all.length && !pages.length) {
+        log(`WARN: ${all.length} page(s) on port ${PORT} but none match --expect ${EXPECT}; not attaching`);
+      }
+      idle = 0;
       const sig = pages.map((p) => p.id).join(",");
       if (sig !== lastSig) { log(`pages: ${pages.map((p) => p.url).join(" | ") || "-"}`); lastSig = sig; }
       for (const p of pages) if (!attached.has(p.id)) attach(p);
+
+      if (packChanged()) {
+        try {
+          loadPack();
+          log(`pack changed -> ${Object.keys(dict).length} entries, ${rules.length} rules`);
+          await reloadAll();
+        } catch (e) {
+          /* Most likely a half-written file. Keep the previous pack and mark the
+           * current on-disk state as seen, so we retry on the next change. */
+          log(`pack reload failed, keeping previous pack: ${e.message}`);
+          packSig = currentSig();
+        }
+      }
     } catch {
-      // app closed or port not up yet
+      idle++;
+      if (idle >= IDLE_LIMIT) {
+        log(`app unreachable for ${idle} polls, exiting`);
+        cleanupPid();
+        process.exit(0);
+      }
     }
     await sleep(2000);
   }
 }
 
-if (VERIFY) {
+if (STOP) {
+  stopInjector().then((code) => process.exit(code)).catch((e) => { log(`stop error: ${e.message}`); process.exit(1); });
+} else if (VERIFY) {
   verifyOnce().then(() => process.exit(0)).catch((e) => { log(`verify error: ${e.message}`); process.exit(1); });
 } else if (DUMP) {
   dumpOnce().then(() => process.exit(0)).catch((e) => { log(`dump error: ${e.message}`); process.exit(1); });
 } else {
+  try {
+    loadPack();
+  } catch (e) {
+    console.error(`cannot load dictionary pack: ${e.message}`);
+    process.exit(1);
+  }
   loop();
 }
