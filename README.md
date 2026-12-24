@@ -1,7 +1,7 @@
 # electron-zh-runtime
 
 给**任何 Electron 桌面应用**做简体中文界面的运行时汉化引擎：不改安装包、不重打包、不写注册表，
-删掉这个文件夹就等于卸载。附带一份 **Capy Desktop 0.13.x** 的现成词典（1965 条词条 + 28 条动态规则）。
+删掉这个文件夹就等于卸载。附带一份 **Capy Desktop 0.13.x** 的现成词典（1977 条词条 + 29 条动态规则）。
 
 > 非官方社区项目，与任何被汉化的应用厂商无关。只做界面文本替换，不修改、不重新分发被汉化应用的任何代码或资源。
 
@@ -60,8 +60,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 | `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、`--dump` / `--verify` |
 | `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver（零依赖，约 150 行） |
 | `runtime/start-app.ps1` / `.bat` | 启动器：关旧实例、带端口启动、端口重试、拉起注入器、自检 |
-| `presets/capy/dict.json` | Capy 0.13.x 词典，1965 条，按英文原文大小写精确匹配 |
-| `presets/capy/rules.json` | 28 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
+| `presets/capy/dict.json` | Capy 0.13.x 词典，1977 条，按英文原文大小写精确匹配 |
+| `presets/capy/rules.json` | 29 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
 | `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 |
 | `docs/how-it-works.md` | 原理、失败模式、被跳过的区域 |
 | `docs/coverage.md` | Capy 0.13.2 的实测覆盖率与「故意不翻」清单 |
