@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.2 (2026-12-24)
+
+- `runtime/start-app.ps1`：**零依赖启动** —— 系统有 `node` 就直接用；没有就自动下载便携版
+  Node v26.15.1（win-x64，约 40 MB）到 `runtime\node\` 并校验 SHA256，下载源优先本仓库的
+  Release 附件、失败退回 nodejs.org；支持 `-NodeZip <路径>` 或预先放好 zip 完全离线使用
+- 本 Release 同时挂出 `node-v26.15.1-win-x64.zip` 作为备用下载源（不进 git 历史）
+- `README` 补充 Node 自动供给说明，`.gitignore` 忽略 `runtime/node/`
+
 ## v0.1.1 (2026-12-24)
 
 - `presets/capy/dict.json`：+12 条，覆盖免费版地区限制弹窗（`Free version isn't available in your region`、

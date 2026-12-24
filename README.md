@@ -51,6 +51,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -App
 3. 轮询端口，**打不开会自动重试**（最多 3 次，实测偶发端口残留会失败一次）；
 4. 后台拉起 `runtime/inject.mjs`，10 秒后写一份自检结果到 `logs/verify.json`。
 
+**不需要预先装 Node.js**：启动器会先找系统里的 `node`（PATH、`Program Files\nodejs` 都算），
+没有的话自动下载官方便携包 `node-v26.15.1-win-x64.zip`（约 40 MB，校验 SHA256）解压到
+`runtime\node\` 里用；下载源优先用本仓库的 Release 附件，失败再退回 nodejs.org。
+想完全离线：把 zip 放到 `runtime\node\` 或加 `-NodeZip <路径>`，脚本会跳过下载直接解压。
+（解压出来的目录已加进 `.gitignore`。）
+
 给别的应用做汉化：把 `-App` 换成目标的 exe，`-Preset` 指向你自己的词典目录即可。
 
 ## 目录

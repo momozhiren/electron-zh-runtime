@@ -8,12 +8,19 @@
 param(
   [Parameter(Mandatory = $true)][string]$App,
   [string]$Preset = 'capy',
-  [int]$Port = 9229
+  [int]$Port = 9229,
+  [string]$NodeZip = ''
 )
 
 $ErrorActionPreference = 'Continue'
 $Root = Split-Path $PSScriptRoot -Parent
 $PresetDir = Join-Path $Root "presets\$Preset"
+$NodeVersion = 'v26.15.1'
+$NodeZipName = 'node-v26.15.1-win-x64.zip'
+$NodeSha256 = 'd2547f11d5f9b9d227c73ae32ce7c47ea9acfdf1fe77421268909c5e0c37de1e'
+$NodeAssetUrl = "https://github.com/momozhiren/electron-zh-runtime/releases/download/v0.1.2/$NodeZipName"
+$NodeFallbackUrl = "https://nodejs.org/dist/$NodeVersion/$NodeZipName"
+$NodeDir = Join-Path $Root 'runtime\node'
 $LogDir = Join-Path $PresetDir 'logs'
 $Log = Join-Path $LogDir 'launch.log'
 $PidFile = Join-Path $LogDir 'injector.pid'
@@ -34,13 +41,56 @@ function PortOpen([int]$p) {
   } catch { return $false } finally { if ($c) { try { $c.Close() } catch {} } }
 }
 
-function Resolve-Node {
+function Find-LocalNode {
+  $cached = Get-ChildItem -Path $NodeDir -Recurse -Filter 'node.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
+  if ($cached) { return $cached.FullName }
+  return $null
+}
+
+# Returns a node.exe path: system node first, then the portable copy in runtime\node,
+# and only if neither exists downloads the pinned portable zip (checked by SHA256).
+function Ensure-Node {
   $cmd = Get-Command node -ErrorAction SilentlyContinue
   if ($cmd) { return $cmd.Source }
   foreach ($p in @((Join-Path ${env:ProgramFiles} 'nodejs\node.exe'), '/usr/local/bin/node', '/opt/homebrew/bin/node')) {
     if (Test-Path $p) { return $p }
   }
-  return $null
+
+  $local = Find-LocalNode
+  if ($local) { return $local }
+
+  New-Item -ItemType Directory -Force -Path $NodeDir | Out-Null
+  $zip = if ($NodeZip -and (Test-Path $NodeZip)) { $NodeZip } else { Join-Path $NodeDir $NodeZipName }
+
+  if (-not $NodeZip -or -not (Test-Path $NodeZip)) {
+    Log "node not found; downloading portable Node $NodeVersion (about 40 MB)"
+    $ok = $false
+    foreach ($url in @($NodeAssetUrl, $NodeFallbackUrl)) {
+      try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip -TimeoutSec 300
+        $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+        if ($hash -eq $NodeSha256) { $ok = $true; break }
+        Log "checksum mismatch from $url (got $hash)"
+      } catch {
+        Log "download failed from $url : $($_.Exception.Message)"
+      }
+    }
+    if (-not $ok) { Log 'WARN: could not obtain portable Node; install Node.js manually'; return $null }
+  } else {
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLower()
+    if ($hash -ne $NodeSha256) { Log "WARN: $zip checksum mismatch ($hash)"; return $null }
+  }
+
+  try {
+    Expand-Archive -LiteralPath $zip -DestinationPath $NodeDir -Force
+  } catch {
+    Log "WARN: unzip failed: $($_.Exception.Message)"
+    return $null
+  }
+  $found = Find-LocalNode
+  if ($found) { Log "portable Node ready: $found" }
+  return $found
 }
 
 if (-not (Test-Path $App)) { Log "ABORT: app not found: $App"; exit 1 }
@@ -81,7 +131,7 @@ for ($attempt = 1; $attempt -le 3 -and -not $ready; $attempt++) {
 if (-not $ready) { Log 'WARN: debug port never opened; the app runs untranslated'; exit 1 }
 Log 'debug port is open'
 
-$node = Resolve-Node
+$node = Ensure-Node
 if (-not $node) { Log 'WARN: node.exe not found, cannot start the injector'; exit 1 }
 
 $alive = $false
