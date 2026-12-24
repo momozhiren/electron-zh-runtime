@@ -175,14 +175,28 @@ $inj = Join-Path $Root 'runtime\inject.mjs'
 $bat = Join-Path $Root 'runtime\start-app.bat'
 $linkName = if ($Cfg -and $Cfg.name) { "$($Cfg.name) 中文版.lnk" } else { "$Preset 中文版.lnk" }
 
+# wscript.exe is a GUI program, so a shortcut pointing at it never flashes a
+# console window; powershell.exe is a console program and its -WindowStyle
+# Hidden only hides the window after it has already appeared.
+$Wscript = Join-Path $env:SystemRoot 'System32\wscript.exe'
+$Vbs = Join-Path $Root 'runtime\start-app.vbs'
+if (Test-Path $Vbs) {
+  $WrapperTarget = $Wscript
+  $WrapperArgs = "`"$Vbs`" -Preset $Preset"
+} else {
+  $WrapperTarget = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $WrapperArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Preset $Preset"
+}
+
 # A desktop shortcut that calls this launcher for the same preset, so the daily
 # double-click does not go through a shell.
 function New-Shortcut([string]$Path) {
   try {
     $shell = New-Object -ComObject WScript.Shell
     $lnk = $shell.CreateShortcut($Path)
-    $lnk.TargetPath = $bat
-    $lnk.Arguments = "`"$Preset`""
+    $lnk.TargetPath = $WrapperTarget
+    $lnk.Arguments = $WrapperArgs
+    $lnk.IconLocation = "$App,0"
     $lnk.WorkingDirectory = $Root
     $lnk.WindowStyle = 1
     $lnk.Save()
@@ -200,8 +214,6 @@ if ($Shortcut) {
   exit 0
 }
 
-$Pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-$WrapperArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Preset $Preset"
 $BackupFile = Join-Path $LogDir 'shortcut-backup.tsv'
 
 # Folders whose shortcuts launch the app: desktop, Start Menu and taskbar pins.
@@ -245,7 +257,7 @@ function Install-Redirect {
     $name = if ($Cfg -and $Cfg.name) { [string]$Cfg.name } else { $AppName }
     $path = Join-Path $dir "$name.lnk"
     $l = $shell.CreateShortcut($path)
-    $l.TargetPath = $Pwsh
+    $l.TargetPath = $WrapperTarget
     $l.Arguments = $WrapperArgs
     $l.IconLocation = "$App,0"
     $l.WorkingDirectory = $Root
@@ -265,7 +277,7 @@ function Install-Redirect {
     if (-not $known.ContainsKey($f)) {
       Add-Content -LiteralPath $BackupFile -Value ("{0}`t{1}`t{2}" -f $f, $l.TargetPath, $l.Arguments) -Encoding UTF8
     }
-    $l.TargetPath = $Pwsh
+    $l.TargetPath = $WrapperTarget
     $l.Arguments = $WrapperArgs
     $l.IconLocation = "$App,0"
     $l.WorkingDirectory = $Root

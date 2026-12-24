@@ -1,6 +1,6 @@
 {
   "name": "electron-zh-runtime",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "private": true,
   "description": "Runtime Chinese UI translation for Electron desktop apps, injected over the DevTools protocol without touching app.asar.",
   "type": "module",

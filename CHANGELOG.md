@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.1.8 (2026-12-24)
+
+- **快捷方式不再闪终端窗口**：新增 `runtime/start-app.vbs`，重定向后的快捷方式和 `shortcut` 子命令生成的快捷方式现在指向 `wscript.exe` + 这个 vbs 壳。`powershell.exe` 是控制台程序，`-WindowStyle Hidden` 只能事后隐藏，所以每次双击都会闪一下黑框；`wscript.exe` 是 GUI 程序，不会。
+
 ## v0.1.7 (2026-12-24)
 
 从干净克隆 + 真实 Electron 应用上跑了一遍，修掉两个会让新用户困惑的点：
