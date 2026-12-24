@@ -1,30 +1,118 @@
 [
-  ["^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([A-Za-z]{3}) (\\d{1,2}), (\\d{4}) \\(([^)]+)\\), (\\d+) touches?$", "$4年$2$3日 $1，$6 次活动（$5）"],
-  ["^(.+), (\\d+) touches?$", "$1，$2 次活动"],
-  ["^(.+) vs last period$", "较上周期 $1"],
-  ["^Reorder (.+)$", "调整「$1」顺序"],
-  ["^(.+) actions$", "$1 的操作"],
-  ["^Sort by (.+), ascending$", "按 $1 升序"],
-  ["^Sort by (.+), descending$", "按 $1 降序"],
-  ["^Change (.+) filter operator, currently (?:is|are)$", "更改「$1」筛选的运算符"],
-  ["^Change (.+) filter value, currently (.+)$", "更改「$1」筛选值，当前为 $2"],
-  ["^Remove (.+) filter$", "移除「$1」筛选"],
-  ["^Everyone at (.+)$", "$1 的所有成员"],
-  ["^Email a receipt to (.+) after each payment$", "每次付款后向 $1 发送收据"],
-  ["^(\\d+) active members?$", "$1 名活跃成员"],
-  ["^Edit shortcut for (.+)$", "编辑快捷键：$1"],
-  ["^Actions for (.+)$", "$1 的操作"],
-  ["^Threads from (.+)$", "来自 $1 的线程"],
-  ["^(.+) mentioned you$", "$1 提到了你"],
-  ["^(\\d+) more to unlock$", "还需 $1 个解锁"],
-  ["^([\\d.]+) / ([\\d.]+) GB$", "$1 / $2 GB"],
-  ["^(\\d+) files?$", "$1 个文件"],
-  ["^(\\d+) members?$", "$1 名成员"],
-  ["^(\\d+)m ago$", "$1 分钟前"],
-  ["^(\\d+)h ago$", "$1 小时前"],
-  ["^(\\d+)d ago$", "$1 天前"],
-  ["^(\\d+)s ago$", "$1 秒前"],
-  ["^What Capy sends to (.+)$", "Capy 向 $1 发送的内容"],
-  ["^Sent to admins of (.+)$", "发送给 $1 的管理员"],
-  ["^Filter to (.+)$", "筛选为 $1"]
+  [
+    "^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([A-Za-z]{3}) (\\d{1,2}), (\\d{4}) \\(([^)]+)\\), (\\d+) touches?$",
+    "$4年$2$3日 $1，$6 次活动（$5）"
+  ],
+  [
+    "^(.+), (\\d+) touches?$",
+    "$1，$2 次活动"
+  ],
+  [
+    "^(.+) vs last period$",
+    "较上周期 $1"
+  ],
+  [
+    "^Reorder (.+)$",
+    "调整「$1」顺序"
+  ],
+  [
+    "^(.+) actions$",
+    "$1 的操作"
+  ],
+  [
+    "^Sort by (.+), ascending$",
+    "按 $1 升序"
+  ],
+  [
+    "^Sort by (.+), descending$",
+    "按 $1 降序"
+  ],
+  [
+    "^Change (.+) filter operator, currently (?:is|are)$",
+    "更改「$1」筛选的运算符"
+  ],
+  [
+    "^Change (.+) filter value, currently (.+)$",
+    "更改「$1」筛选值，当前为 $2"
+  ],
+  [
+    "^Remove (.+) filter$",
+    "移除「$1」筛选"
+  ],
+  [
+    "^Everyone at (.+)$",
+    "$1 的所有成员"
+  ],
+  [
+    "^Email a receipt to (.+) after each payment$",
+    "每次付款后向 $1 发送收据"
+  ],
+  [
+    "^(\\d+) active members?$",
+    "$1 名活跃成员"
+  ],
+  [
+    "^Edit shortcut for (.+)$",
+    "编辑快捷键：$1"
+  ],
+  [
+    "^Actions for (.+)$",
+    "$1 的操作"
+  ],
+  [
+    "^Threads from (.+)$",
+    "来自 $1 的线程"
+  ],
+  [
+    "^(.+) mentioned you$",
+    "$1 提到了你"
+  ],
+  [
+    "^(\\d+) more to unlock$",
+    "还需 $1 个解锁"
+  ],
+  [
+    "^([\\d.]+) / ([\\d.]+) GB$",
+    "$1 / $2 GB"
+  ],
+  [
+    "^(\\d+) files?$",
+    "$1 个文件"
+  ],
+  [
+    "^(\\d+) members?$",
+    "$1 名成员"
+  ],
+  [
+    "^(\\d+)m ago$",
+    "$1 分钟前"
+  ],
+  [
+    "^(\\d+)h ago$",
+    "$1 小时前"
+  ],
+  [
+    "^(\\d+)d ago$",
+    "$1 天前"
+  ],
+  [
+    "^(\\d+)s ago$",
+    "$1 秒前"
+  ],
+  [
+    "^What Capy sends to (.+)$",
+    "Capy 向 $1 发送的内容"
+  ],
+  [
+    "^Sent to admins of (.+)$",
+    "发送给 $1 的管理员"
+  ],
+  [
+    "^Filter to (.+)$",
+    "筛选为 $1"
+  ],
+  [
+    "^Use paid (.+)$",
+    "使用付费的 $1"
+  ]
 ]
