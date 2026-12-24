@@ -47,8 +47,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 程序路径不用手打：`-App` 留空时从 `presets\capy\preset.json` 的 `app` 字段读（`%LOCALAPPDATA%` 这类环境变量会自动展开），
 起始端口也读同一个文件的 `port` 字段；显式传 `-App` 时仍以传入的为准。
 
-想每天双击而不是敲命令：`start-app.bat shortcut capy` 会在桌面放一个「Capy Desktop 中文版」快捷方式，
-指向这个启动器并带好 preset 参数。
+**之后照旧双击桌面上的 Capy 图标就行**：启动器每次成功启动后，会把桌面 / 开始菜单 / 任务栏里
+**指向该应用 exe 的快捷方式改成经启动器启动**（图标、名字、位置都不变），所以下一次点原来的图标
+进的就是汉化版。原目标路径记在 `presets\capy\logs\shortcut-backup.tsv`，随时可以还原：
+
+```powershell
+.\runtime\start-app.bat uninstall        # 所有快捷方式还原成直连 exe（变回原版）
+.\runtime\start-app.bat install          # 立刻重定向，不等下次启动
+```
+
+不想让启动器碰快捷方式就加 `-NoInstall`（始终只影响本次手动启动）。
+`start-app.bat shortcut capy` 则是另一种做法：另建一个「Capy Desktop 中文版」快捷方式，原图标不动。
 
 启动器做的事：
 
@@ -57,7 +66,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
    端口被别的程序占着就换下一个，不会把词典注进别人的 Chromium；
 3. 带 `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<端口>` 启动，轮询端口，**打不开自动重试**
    （最多 3 次，实测偶发端口残留会失败一次）；
-4. 停掉上一个注入器、启动新的，10 秒后写一份自检结果到 `logs/verify.json`。
+4. 停掉上一个注入器、启动新的，10 秒后写一份自检结果到 `logs/verify.json`；
+5. 把应用的快捷方式重定向到本启动器（`-NoInstall` 可关），下次点原图标即可。
 
 停止汉化：`.\runtime\start-app.bat stop [preset]`（或 `node runtime\inject.mjs --stop`）。
 应用关掉 30 秒后注入器也会自己退出并清理 pid 文件。
@@ -98,7 +108,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 
 ## 已知限制
 
-- **必须经启动器启动**：这是"不改包"路线的固有代价，直接双击原图标就是原版界面。
+- **必须经启动器启动**：这是"不改包"路线的固有代价。首次成功启动后启动器会把应用原有快捷方式
+  重定向过来，所以日常双击原图标也能进汉化版；但如果应用更新时重建了自己的快捷方式，需要再跑一次
+  `start-app.bat install`。
 - **调试端口没有认证**：启动器只绑 `127.0.0.1`，但本机任意进程都能连上来读写该应用页面。
   细节和该注意的事在 [SECURITY.md](SECURITY.md)。
 - **覆盖不到主进程**：应用菜单、托盘菜单、原生系统对话框由主进程绘制，不在渲染层。

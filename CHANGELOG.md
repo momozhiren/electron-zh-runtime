@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.6 (2026-12-24)
+
+- **点原快捷方式也进汉化版**：启动器成功启动后，把桌面 / 开始菜单 / 任务栏里**指向目标应用 exe 的快捷方式**改成经启动器启动（图标与名字不变，IconLocation 仍是原 exe），原始目标记录在 `presets/<preset>/logs/shortcut-backup.tsv`；`start-app.bat uninstall` 一键还原，`install` 立即重定向，`-NoInstall` 可完全跳过；一个现成快捷方式都没有时会在桌面新建一个。
+- `-ShortcutDir` 可指定要处理的快捷方式目录（测试用）；`start-app.bat shortcut` 仍保留为「另建一个中文版图标」。
+
 ## v0.1.5 (2026-12-24)
 
 第二批优化：工具链口径统一 + 日常使用摩擦。

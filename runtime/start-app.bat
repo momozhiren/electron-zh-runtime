@@ -2,7 +2,9 @@
 rem Usage: start-app.bat [preset] [port]
 rem        start-app.bat "C:\Path\To\App.exe" [preset]
 rem        start-app.bat stop [preset]
-rem        start-app.bat shortcut [preset]
+rem        start-app.bat install [preset]      redirect the app's own shortcuts here, then
+rem        start-app.bat uninstall [preset]    (install is also done after a successful launch)
+rem        start-app.bat shortcut [preset]     create a separate "中文版" shortcut instead
 rem The app path and port default to presets\<preset>\preset.json.
 setlocal
 set A1=%~1
@@ -24,6 +26,18 @@ if /i "%A1%"=="stop" (
 if /i "%A1%"=="shortcut" (
   if not "%A2%"=="" set PRESET=%A2%
   %PS% -Preset "%PRESET%" -Shortcut
+  exit /b %ERRORLEVEL%
+)
+
+if /i "%A1%"=="install" (
+  if not "%A2%"=="" set PRESET=%A2%
+  %PS% -Preset "%PRESET%" -Install
+  exit /b %ERRORLEVEL%
+)
+
+if /i "%A1%"=="uninstall" (
+  if not "%A2%"=="" set PRESET=%A2%
+  %PS% -Preset "%PRESET%" -Uninstall
   exit /b %ERRORLEVEL%
 )
 

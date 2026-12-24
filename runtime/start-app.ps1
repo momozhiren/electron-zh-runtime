@@ -14,7 +14,11 @@ param(
   [int]$Port = 0,
   [string]$NodeZip = '',
   [switch]$Stop,
-  [switch]$Shortcut
+  [switch]$Shortcut,
+  [switch]$Install,
+  [switch]$Uninstall,
+  [switch]$NoInstall,
+  [string]$ShortcutDir = ''
 )
 
 $ErrorActionPreference = 'Continue'
@@ -196,6 +200,106 @@ if ($Shortcut) {
   exit 0
 }
 
+$Pwsh = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$WrapperArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Preset $Preset"
+$BackupFile = Join-Path $LogDir 'shortcut-backup.tsv'
+
+# Folders whose shortcuts launch the app: desktop, Start Menu and taskbar pins.
+function Lnk-Dirs {
+  if ($ShortcutDir) { return @($ShortcutDir) }
+  $out = @()
+  $candidates = @(
+    [Environment]::GetFolderPath('Desktop'),
+    [Environment]::GetFolderPath('Programs'),
+    (Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar')
+  )
+  foreach ($d in $candidates) {
+    if ($d -and (Test-Path $d)) { $out += $d }
+  }
+  return $out
+}
+
+# .lnk files that currently start the app directly.
+function Find-AppShortcuts {
+  $shell = New-Object -ComObject WScript.Shell
+  $hits = @()
+  foreach ($d in Lnk-Dirs) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue)) {
+      try {
+        if ($shell.CreateShortcut($f.FullName).TargetPath.Trim() -ieq $App) { $hits += $f.FullName }
+      } catch {}
+    }
+  }
+  return $hits
+}
+
+# Point every shortcut that launches the app at this launcher, so a normal
+# double-click starts the translated build. The icon and the shortcut name stay
+# as they were; the original target is recorded so -Uninstall can put it back.
+function Install-Redirect {
+  $shell = New-Object -ComObject WScript.Shell
+  $hits = @(Find-AppShortcuts)
+  if ($hits.Count -eq 0) {
+    $dir = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Desktop') }
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $name = if ($Cfg -and $Cfg.name) { [string]$Cfg.name } else { $AppName }
+    $path = Join-Path $dir "$name.lnk"
+    $l = $shell.CreateShortcut($path)
+    $l.TargetPath = $Pwsh
+    $l.Arguments = $WrapperArgs
+    $l.IconLocation = "$App,0"
+    $l.WorkingDirectory = $Root
+    $l.Save()
+    Log "shortcut created: $path (starts the translated build)"
+    return $true
+  }
+  $known = @{}
+  if (Test-Path $BackupFile) {
+    foreach ($line in Get-Content -LiteralPath $BackupFile -ErrorAction SilentlyContinue) {
+      if ($line) { $known[($line -split "`t")[0]] = $true }
+    }
+  }
+  foreach ($f in $hits) {
+    $l = $shell.CreateShortcut($f)
+    if ($l.TargetPath.Trim() -ine $App) { continue }
+    if (-not $known.ContainsKey($f)) {
+      Add-Content -LiteralPath $BackupFile -Value ("{0}`t{1}`t{2}" -f $f, $l.TargetPath, $l.Arguments) -Encoding UTF8
+    }
+    $l.TargetPath = $Pwsh
+    $l.Arguments = $WrapperArgs
+    $l.IconLocation = "$App,0"
+    $l.WorkingDirectory = $Root
+    $l.Save()
+    Log "shortcut redirected: $f"
+  }
+  return $true
+}
+
+# Undo Install-Redirect from the recorded original targets.
+function Uninstall-Redirect {
+  if (-not (Test-Path $BackupFile)) { Log 'uninstall: no recorded shortcuts'; return $true }
+  $shell = New-Object -ComObject WScript.Shell
+  foreach ($line in Get-Content -LiteralPath $BackupFile -ErrorAction SilentlyContinue) {
+    $p = $line -split "`t"
+    if ($p.Count -lt 2) { continue }
+    try {
+      $l = $shell.CreateShortcut($p[0])
+      $l.TargetPath = $p[1]
+      $l.Arguments = if ($p.Count -ge 3) { $p[2] } else { '' }
+      $l.Save()
+      Log "shortcut restored: $($p[0])"
+    } catch { Log "uninstall: could not restore $($p[0]): $($_.Exception.Message)" }
+  }
+  Remove-Item -LiteralPath $BackupFile -ErrorAction SilentlyContinue
+  return $true
+}
+
+if ($Uninstall) {
+  Uninstall-Redirect | Out-Null
+  Log 'uninstalled'
+  exit 0
+}
+
 # -Stop: hand the shutdown to inject.mjs, which owns the pid file. Checked before
 # the app path so `start-app.bat stop` does not need a real exe.
 if ($Stop) {
@@ -230,6 +334,12 @@ if (-not $App) {
 
 if (-not (Test-Path $App)) { Log "ABORT: app not found: $App"; exit 1 }
 $AppName = [System.IO.Path]::GetFileNameWithoutExtension($App)
+
+if ($Install) {
+  Install-Redirect | Out-Null
+  Log 'installed'
+  exit 0
+}
 
 function Stop-App {
   $procs = @(Get-Process -Name $AppName -ErrorAction SilentlyContinue)
@@ -318,5 +428,11 @@ try {
   Log 'verification written to logs/verify.json'
 } catch { Log "verify failed: $($_.Exception.Message)" }
 
+# After a successful launch the desktop / Start Menu shortcuts for the app are
+# redirected here, so the next double-click on the app icon starts the
+# translated build without going through this script by hand.
+if (-not $NoInstall) {
+  try { Install-Redirect | Out-Null } catch { Log "WARN: could not redirect shortcuts: $($_.Exception.Message)" }
+}
+
 Log 'done'
-Log "tip: run start-app.bat shortcut $Preset to put $linkName on the desktop"
