@@ -222,15 +222,15 @@ verifyOk = true;
 console.log("--- stop ---");
 const pidFile = path.join(TMP, "logs", "injector.pid");
 ok("pid file written by injector", fs.existsSync(pidFile));
-const stopRes = spawnSync(process.execPath, ["runtime/inject.mjs", "--stop"], { env: BASE_ENV, encoding: "utf8" });
-const stopOut = `${stopRes.stdout || ""}${stopRes.stderr || ""}`;
-ok("--stop asks the injector to stop", stopOut.includes("asked pid") && stopOut.includes("stopped"), stopOut.trim());
+const stopRes = await runInject(["--stop"]);
+const stopOut = stopRes.out || "";
+ok("--stop asks the injector to stop", stopRes.status === 0 && stopOut.includes("asked pid") && stopOut.includes("stopped"), `${stopRes.status} ${stopOut.trim()}`);
 const exited = await waitFor(() => child.exitCode !== null, 6000);
 ok("injector exited after --stop", exited, `exitCode=${child.exitCode} out=${out.slice(-300)}`);
 ok("pid file cleaned up", !fs.existsSync(pidFile));
 
-const stopAgain = spawnSync(process.execPath, ["runtime/inject.mjs", "--stop"], { env: BASE_ENV, encoding: "utf8" });
-const againOut = `${stopAgain.stdout || ""}${stopAgain.stderr || ""}`;
+const stopAgain = await runInject(["--stop"]);
+const againOut = stopAgain.out || "";
 ok("second --stop is a clean no-op", stopAgain.status === 0, `${stopAgain.status} ${againOut.trim()}`);
 
 const log = fs.existsSync(logPath) ? fs.readFileSync(logPath, "utf8") : "";
