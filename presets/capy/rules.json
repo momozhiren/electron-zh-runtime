@@ -130,5 +130,29 @@
   [
     "^Switched provider to (.+)$",
     "已切换服务商为 $1"
+  ],
+  [
+    "^Waiting on checks for #(\\d+)$",
+    "等待 #$1 的检查"
+  ],
+  [
+    "^Waiting on (\\d+) operations? \\(([^)]+)\\)$",
+    "等待 $1 个操作（$2）"
+  ],
+  [
+    "^(\\d+) running, (\\d+) waiting$",
+    "$1 个运行中，$2 个等待中"
+  ],
+  [
+    "^(\\d+) running$",
+    "$1 个运行中"
+  ],
+  [
+    "^(\\d+) waiting$",
+    "$1 个等待中"
+  ],
+  [
+    "^Waiting on (.+)$",
+    "等待：$1"
   ]
 ]

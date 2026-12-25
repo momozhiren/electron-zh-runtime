@@ -2,11 +2,13 @@
 
 ## v0.1.9 (2026-12-25)
 
-补上「切换模型 / 额度」那条状态行（`Switched to Particle-1 · Capy credits unavailable`）：
+补上运行状态区的四处文案：
 
-- 词典 +4：`Capy credits unavailable`、`Capy credits cannot fund this turn, so the organization's out-of-usage setting picked a free model`、`Switched to another model`、`Switched to Capy credits`
-- 规则 +3：`^Switched to (.+) · (.+)$` → `已切换到 $1 · $2`、`^Switched to (.+)$` → `已切换到 $1`、`^Switched provider to (.+)$` → `已切换服务商为 $1`（模型名保持英文，`$2` 会再查一次词典）
-- 词典 1985 条、规则 33 条；文档与仓库描述同步。
+- 切换模型状态行 `Switched to Particle-1 · Capy credits unavailable`：规则 `^Switched to (.+) · (.+)$` → `已切换到 $1 · $2`（`$2` 再查词典，模型名保持英文）；另加 `^Switched to (.+)$`、`^Switched provider to (.+)$`
+- 徽标 `1 running, 1 waiting` / `2 running` / `1 waiting`：规则 `^(\d+) running, (\d+) waiting$`、`^(\d+) running$`、`^(\d+) waiting$`
+- `Waiting on …` 三态：`^Waiting on checks for #(\d+)$` → `等待 #$1 的检查`、`^Waiting on (\d+) operations? \(([^)]+)\)$` → `等待 $1 个操作（$2）`、兜底 `^Waiting on (.+)$` → `等待：$1`
+- 词典 +5：`Capy credits unavailable`、`Capy credits cannot fund this turn, so the organization's out-of-usage setting picked a free model`、`Switched to another model`、`Switched to Capy credits`、`Waiting on crew`
+- 词典 1986 条、规则 39 条；文档与仓库描述同步。
 
 ## v0.1.8 (2026-12-24)
 

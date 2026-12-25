@@ -1983,5 +1983,6 @@
   "Capy credits unavailable": "Capy 额度不可用",
   "Capy credits cannot fund this turn, so the organization's out-of-usage setting picked a free model": "Capy 额度无法支撑本轮，组织的「用量用尽」设置改用了免费模型",
   "Switched to another model": "已切换到另一个模型",
-  "Switched to Capy credits": "已改用 Capy 额度"
+  "Switched to Capy credits": "已改用 Capy 额度",
+  "Waiting on crew": "等待团队"
 }
