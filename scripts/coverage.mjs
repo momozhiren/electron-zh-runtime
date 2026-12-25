@@ -15,10 +15,17 @@ const arg = (name, fallback) => {
 };
 
 const PRESET = arg("--preset", "capy");
-const PORT = Number(arg("--port", process.env.APP_ZH_PORT || 9229));
 const PRESET_DIR = path.join(ROOT, "presets", PRESET);
 const LOG_DIR = path.join(PRESET_DIR, "logs");
 fs.mkdirSync(LOG_DIR, { recursive: true });
+
+/* The launcher may have moved off the preset's starting port; it records the
+ * port it actually used in logs/active.json. */
+function activePort() {
+  try { return Number(JSON.parse(fs.readFileSync(path.join(LOG_DIR, "active.json"), "utf8")).port) || 0; }
+  catch { return 0; }
+}
+const PORT = Number(arg("--port", 0) || activePort() || process.env.APP_ZH_PORT || 9229);
 
 const routesFile = path.join(PRESET_DIR, "routes.json");
 const allRoutes = fs.existsSync(routesFile) ? JSON.parse(fs.readFileSync(routesFile, "utf8")) : [];
@@ -28,12 +35,15 @@ if (!routes.length) { console.error("no routes: add presets/" + PRESET + "/route
 
 const KEEP = new Set((arg("--keep", "") || "").split(",").filter(Boolean));
 const presetFile = path.join(PRESET_DIR, "preset.json");
+let EXPECT = "";
 if (fs.existsSync(presetFile)) {
   try {
     const cfg = JSON.parse(fs.readFileSync(presetFile, "utf8"));
     for (const k of cfg.keep || []) KEEP.add(k);
+    if (typeof cfg.expect === "string") EXPECT = cfg.expect;
   } catch {}
 }
+const expectRe = EXPECT ? new RegExp(EXPECT) : null;
 
 /* Only a full "user@example.com" shaped string is a contact detail; anything
  * else containing @ (@mention, Invite by @handle) is real UI copy. */
@@ -80,6 +90,10 @@ const FALLBACK_SCAN = `(() => {
         const v = n.getAttribute && n.getAttribute(a);
         if (v) add(v);
       }
+      if (n.tagName === "INPUT") {
+        const ty = (n.getAttribute("type") || "").toLowerCase();
+        if (ty === "submit" || ty === "button") add(n.value);
+      }
     }
     n = w.nextNode();
   }
@@ -97,8 +111,9 @@ const AUDIT_EXPR = `(() => {
 })()`;
 
 const list = await (await fetch(`http://127.0.0.1:${PORT}/json/list`)).json();
-const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl);
-if (!page) throw new Error("no page target; is the app running with the debug port?");
+const matches = (t) => !expectRe || expectRe.test(t.url || "") || expectRe.test(t.title || "");
+const page = list.find((t) => t.type === "page" && t.webSocketDebuggerUrl && matches(t));
+if (!page) throw new Error(`no page target matching ${EXPECT || "any url"}; is the app running with the debug port ${PORT}?`);
 const original = new URL(page.url).pathname;
 
 const ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -129,7 +144,9 @@ for (const route of routes) {
   try { res = JSON.parse((await ev(AUDIT_EXPR)) || "{}"); } catch {}
   const rows = res.rows || [];
   for (const k of res.used || []) used.add(k);
-  const real = rows.filter((s) => !KEEP.has(s) && !/^\d/.test(s) && !EMAIL.test(s) && !/^https?:/.test(s));
+  /* audit() already dropped pure numbers and dates; a leading digit is not a
+   * reason to hide "3 files" or "2 hours ago" from the report. */
+  const real = rows.filter((s) => !KEEP.has(s) && !EMAIL.test(s) && !/^https?:/.test(s));
   report[route] = { total: rows.length, real: real.length, sample: real.slice(0, 15) };
   for (const s of real) left.set(s, (left.get(s) ?? 0) + 1);
   console.log(`${route} -> ${real.length}/${rows.length}`);

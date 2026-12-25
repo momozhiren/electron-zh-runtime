@@ -3,11 +3,18 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Preset capy
 #   powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 `
 #       -App "C:\Path\To\App.exe" -Preset capy [-Port 9229]
+#   powershell ... -Shortcut        create a separate "<name> CN" shortcut, original icons untouched
+#   powershell ... -Install         point the app's own shortcuts at this launcher
+#   powershell ... -Uninstall       undo that from the recorded originals
+#   powershell ... -Stop            dispose the page engine and stop the injector
 #
 # -App and -Port are optional: the preset's own preset.json supplies the exe
 # ($env:LOCALAPPDATA and friends are expanded) and the starting port.
 # The app is restarted with a localhost-only DevTools port, then the injector is
 # started in the background. Nothing is written inside the app's install folder.
+#
+# This file must stay pure ASCII: Windows PowerShell 5.1 reads a BOM-less .ps1
+# with the ANSI code page. User-visible names come from preset.json.
 param(
   [string]$App = '',
   [string]$Preset = 'capy',
@@ -18,7 +25,8 @@ param(
   [switch]$Install,
   [switch]$Uninstall,
   [switch]$NoInstall,
-  [string]$ShortcutDir = ''
+  [string]$ShortcutDir = '',
+  [int]$CloseWaitSeconds = 8
 )
 
 $ErrorActionPreference = 'Continue'
@@ -33,6 +41,12 @@ $NodeDir = Join-Path $Root 'runtime\node'
 $LogDir = Join-Path $PresetDir 'logs'
 $Log = Join-Path $LogDir 'launch.log'
 $PidFile = Join-Path $LogDir 'injector.pid'
+$ActiveFile = Join-Path $LogDir 'active.json'
+$StopFile = Join-Path $LogDir 'stop.request'
+$VerifyFile = Join-Path $LogDir 'verify.json'
+$BackupFile = Join-Path $LogDir 'shortcut-backup.json'
+$LegacyBackup = Join-Path $LogDir 'shortcut-backup.tsv'
+$ErrorFile = Join-Path $LogDir 'last-error.txt'
 # inject.mjs uses the global WebSocket API, stable from Node 22.
 $MinNodeMajor = 22
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
@@ -41,6 +55,13 @@ function Log([string]$m) {
   $line = "{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $m
   Add-Content -Path $Log -Value $line -Encoding UTF8
   Write-Host $line
+}
+
+# Fatal problems have to leave a trace: the launcher usually runs hidden.
+function Fail([string]$m) {
+  Log "ERROR: $m"
+  try { Set-Content -LiteralPath $ErrorFile -Value ("{0}  {1}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm:ss'), $m) -Encoding UTF8 } catch {}
+  exit 1
 }
 
 $PresetFile = Join-Path $PresetDir 'preset.json'
@@ -172,8 +193,13 @@ function Ensure-Node {
 }
 
 $inj = Join-Path $Root 'runtime\inject.mjs'
-$bat = Join-Path $Root 'runtime\start-app.bat'
-$linkName = if ($Cfg -and $Cfg.name) { "$($Cfg.name) 中文版.lnk" } else { "$Preset 中文版.lnk" }
+# preset.json carries the translated shortcut name so this script stays ASCII.
+$Suffix = 'CN'
+if ($Cfg -and ($Cfg.PSObject.Properties.Name -contains 'shortcutSuffix') -and $Cfg.shortcutSuffix) {
+  $Suffix = [string]$Cfg.shortcutSuffix
+}
+$BaseName = if ($Cfg -and $Cfg.name) { [string]$Cfg.name } else { $Preset }
+$linkName = "$BaseName $Suffix.lnk"
 
 # wscript.exe is a GUI program, so a shortcut pointing at it never flashes a
 # console window; powershell.exe is a console program and its -WindowStyle
@@ -187,34 +213,6 @@ if (Test-Path $Vbs) {
   $WrapperTarget = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $WrapperArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Preset $Preset"
 }
-
-# A desktop shortcut that calls this launcher for the same preset, so the daily
-# double-click does not go through a shell.
-function New-Shortcut([string]$Path) {
-  try {
-    $shell = New-Object -ComObject WScript.Shell
-    $lnk = $shell.CreateShortcut($Path)
-    $lnk.TargetPath = $WrapperTarget
-    $lnk.Arguments = $WrapperArgs
-    $lnk.IconLocation = "$App,0"
-    $lnk.WorkingDirectory = $Root
-    $lnk.WindowStyle = 1
-    $lnk.Save()
-    return $true
-  } catch {
-    Log "WARN: cannot create shortcut $Path : $($_.Exception.Message)"
-    return $false
-  }
-}
-
-if ($Shortcut) {
-  $desk = [Environment]::GetFolderPath('Desktop')
-  $lnkPath = Join-Path $desk $linkName
-  if (New-Shortcut $lnkPath) { Log "shortcut created: $lnkPath" }
-  exit 0
-}
-
-$BackupFile = Join-Path $LogDir 'shortcut-backup.tsv'
 
 # Folders whose shortcuts launch the app: desktop, Start Menu and taskbar pins.
 function Lnk-Dirs {
@@ -231,8 +229,44 @@ function Lnk-Dirs {
   return $out
 }
 
+function Read-ShortcutLog {
+  $items = @()
+  if (Test-Path $BackupFile) {
+    try {
+      $raw = Get-Content -LiteralPath $BackupFile -Raw -Encoding UTF8
+      if ($raw -and $raw.Trim()) {
+        $parsed = $raw | ConvertFrom-Json
+        foreach ($x in @($parsed)) { $items += $x }
+      }
+    } catch { Log "WARN: cannot read $BackupFile : $($_.Exception.Message)" }
+  } elseif (Test-Path $LegacyBackup) {
+    foreach ($line in Get-Content -LiteralPath $LegacyBackup -ErrorAction SilentlyContinue) {
+      if (-not $line) { continue }
+      $parts = $line -split "`t"
+      if ($parts.Count -lt 2) { continue }
+      $items += [pscustomobject]@{
+        path = $parts[0]
+        target = $parts[1]
+        args = if ($parts.Count -ge 3) { $parts[2] } else { '' }
+        workingDirectory = ''
+        icon = ''
+        windowStyle = 1
+        description = ''
+        createdByTool = $false
+      }
+    }
+  }
+  return $items
+}
+
+function Write-ShortcutLog($items) {
+  $rows = @()
+  foreach ($i in @($items)) { $rows += ($i | ConvertTo-Json -Compress -Depth 5) }
+  Set-Content -LiteralPath $BackupFile -Value ("[" + ($rows -join ",") + "]") -Encoding UTF8
+}
+
 # .lnk files that currently start the app directly.
-function Find-AppShortcuts {
+function Find-DirectShortcuts {
   $shell = New-Object -ComObject WScript.Shell
   $hits = @()
   foreach ($d in Lnk-Dirs) {
@@ -245,37 +279,69 @@ function Find-AppShortcuts {
   return $hits
 }
 
+# .lnk files that already go through this launcher.
+function Find-LauncherShortcuts {
+  $shell = New-Object -ComObject WScript.Shell
+  $hits = @()
+  foreach ($d in Lnk-Dirs) {
+    foreach ($f in @(Get-ChildItem -LiteralPath $d -Filter *.lnk -Recurse -ErrorAction SilentlyContinue)) {
+      try {
+        $l = $shell.CreateShortcut($f.FullName)
+        if (-not $l.TargetPath) { continue }
+        if ($l.TargetPath.Trim() -ieq $WrapperTarget -and $l.Arguments -like '*start-app.*') { $hits += $f.FullName }
+      } catch {}
+    }
+  }
+  return $hits
+}
+
 # Point every shortcut that launches the app at this launcher, so a normal
-# double-click starts the translated build. The icon and the shortcut name stay
-# as they were; the original target is recorded so -Uninstall can put it back.
+# double-click starts the translated build. Idempotent: a second run only
+# reports what is already in place and never creates another icon.
 function Install-Redirect {
   $shell = New-Object -ComObject WScript.Shell
-  $hits = @(Find-AppShortcuts)
-  if ($hits.Count -eq 0) {
+  $entries = @(Read-ShortcutLog)
+  $direct = @(Find-DirectShortcuts)
+
+  if ($direct.Count -eq 0) {
+    $already = @(Find-LauncherShortcuts)
+    if ($already.Count -gt 0) {
+      Log "shortcuts already point at the launcher ($($already.Count))"
+      return $true
+    }
     $dir = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Desktop') }
     if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
-    $name = if ($Cfg -and $Cfg.name) { [string]$Cfg.name } else { $AppName }
-    $path = Join-Path $dir "$name.lnk"
+    $path = Join-Path $dir $linkName
+    if (Test-Path $path) { $path = Join-Path $dir "$BaseName $Suffix (2).lnk" }
     $l = $shell.CreateShortcut($path)
     $l.TargetPath = $WrapperTarget
     $l.Arguments = $WrapperArgs
     $l.IconLocation = "$App,0"
     $l.WorkingDirectory = $Root
     $l.Save()
-    Log "shortcut created: $path (starts the translated build)"
+    $entries += [pscustomobject]@{
+      path = $path; target = ''; args = ''; workingDirectory = ''; icon = "$App,0"
+      windowStyle = 1; description = ''; createdByTool = $true
+    }
+    Write-ShortcutLog $entries
+    Log "shortcut created: $path"
     return $true
   }
-  $known = @{}
-  if (Test-Path $BackupFile) {
-    foreach ($line in Get-Content -LiteralPath $BackupFile -ErrorAction SilentlyContinue) {
-      if ($line) { $known[($line -split "`t")[0]] = $true }
-    }
-  }
-  foreach ($f in $hits) {
+
+  foreach ($f in $direct) {
     $l = $shell.CreateShortcut($f)
-    if ($l.TargetPath.Trim() -ine $App) { continue }
-    if (-not $known.ContainsKey($f)) {
-      Add-Content -LiteralPath $BackupFile -Value ("{0}`t{1}`t{2}" -f $f, $l.TargetPath, $l.Arguments) -Encoding UTF8
+    $known = $entries | Where-Object { $_.path -eq $f }
+    if (-not $known) {
+      $entries += [pscustomobject]@{
+        path = $f
+        target = $l.TargetPath
+        args = $l.Arguments
+        workingDirectory = $l.WorkingDirectory
+        icon = $l.IconLocation
+        windowStyle = [int]$l.WindowStyle
+        description = $l.Description
+        createdByTool = $false
+      }
     }
     $l.TargetPath = $WrapperTarget
     $l.Arguments = $WrapperArgs
@@ -284,42 +350,94 @@ function Install-Redirect {
     $l.Save()
     Log "shortcut redirected: $f"
   }
+  Write-ShortcutLog $entries
   return $true
 }
 
-# Undo Install-Redirect from the recorded original targets.
+# Undo Install-Redirect from the recorded originals. Shortcuts that have since
+# been deleted stay deleted; ones the user repointed by hand are left alone.
 function Uninstall-Redirect {
-  if (-not (Test-Path $BackupFile)) { Log 'uninstall: no recorded shortcuts'; return $true }
+  $entries = @(Read-ShortcutLog)
+  if ($entries.Count -eq 0) { Log 'uninstall: no recorded shortcuts'; return $true }
   $shell = New-Object -ComObject WScript.Shell
-  foreach ($line in Get-Content -LiteralPath $BackupFile -ErrorAction SilentlyContinue) {
-    $p = $line -split "`t"
-    if ($p.Count -lt 2) { continue }
+  $keep = @()
+  $failed = 0
+  foreach ($e in $entries) {
+    $path = [string]$e.path
+    if (-not (Test-Path $path)) { Log "uninstall: already gone: $path"; continue }
+    if ($e.createdByTool) {
+      Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+      Log "uninstall: removed $path"
+      continue
+    }
     try {
-      $l = $shell.CreateShortcut($p[0])
-      $l.TargetPath = $p[1]
-      $l.Arguments = if ($p.Count -ge 3) { $p[2] } else { '' }
+      $l = $shell.CreateShortcut($path)
+      if ($l.TargetPath.Trim() -ine $WrapperTarget) { Log "uninstall: not ours any more, leaving $path"; continue }
+      $l.TargetPath = [string]$e.target
+      $l.Arguments = [string]$e.args
+      if ($e.workingDirectory) { $l.WorkingDirectory = [string]$e.workingDirectory }
+      if ($e.icon) { $l.IconLocation = [string]$e.icon }
+      if ($e.windowStyle) { $l.WindowStyle = [int]$e.windowStyle }
+      $l.Description = [string]$e.description
       $l.Save()
-      Log "shortcut restored: $($p[0])"
-    } catch { Log "uninstall: could not restore $($p[0]): $($_.Exception.Message)" }
+      Log "uninstall: restored $path"
+    } catch {
+      $failed++
+      $keep += $e
+      Log "uninstall: failed $path : $($_.Exception.Message)"
+    }
   }
-  Remove-Item -LiteralPath $BackupFile -ErrorAction SilentlyContinue
-  return $true
+  Remove-Item -LiteralPath $LegacyBackup -ErrorAction SilentlyContinue
+  if ($keep.Count -gt 0) { Write-ShortcutLog $keep } else { Remove-Item -LiteralPath $BackupFile -ErrorAction SilentlyContinue }
+  return ($failed -eq 0)
+}
+
+# A separate "CN" shortcut that never touches the app's own icons.
+function New-Shortcut([string]$Path) {
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    $lnk = $shell.CreateShortcut($Path)
+    $lnk.TargetPath = $WrapperTarget
+    $lnk.Arguments = "$WrapperArgs -NoInstall"
+    $lnk.IconLocation = "$App,0"
+    $lnk.WorkingDirectory = $Root
+    $lnk.WindowStyle = 1
+    $lnk.Save()
+    return $true
+  } catch {
+    Log "WARN: cannot create shortcut $Path : $($_.Exception.Message)"
+    return $false
+  }
 }
 
 if ($Uninstall) {
-  Uninstall-Redirect | Out-Null
-  Log 'uninstalled'
-  exit 0
+  if (Uninstall-Redirect) { exit 0 } else { exit 1 }
 }
 
-# -Stop: hand the shutdown to inject.mjs, which owns the pid file. Checked before
-# the app path so `start-app.bat stop` does not need a real exe.
+# -Stop: ask the running injector to dispose the page engine and exit. Pure
+# PowerShell: stopping must work even when no usable Node is installed.
 if ($Stop) {
-  $node = Ensure-Node
-  if (-not $node) { Log 'ABORT: no usable node.exe, cannot stop the injector'; exit 1 }
-  $env:APP_ZH_HOME = $PresetDir
-  & $node $inj --stop
-  Log 'stop requested'
+  $want = 0
+  if (Test-Path $PidFile) {
+    try { $want = [int]((Get-Content -LiteralPath $PidFile -ErrorAction Stop | Select-Object -First 1).Trim()) } catch {}
+  }
+  if ($want -le 0) { Log 'stop: no injector pid file, nothing to do'; exit 0 }
+  if (-not (Get-Process -Id $want -ErrorAction SilentlyContinue)) {
+    Log "stop: pid $want is not running, removing stale pid file"
+    Remove-Item -LiteralPath $PidFile -ErrorAction SilentlyContinue
+    exit 0
+  }
+  Set-Content -LiteralPath $StopFile -Value $want -Encoding ASCII
+  Log "stop: asked pid $want to stop"
+  for ($i = 0; $i -lt 60; $i++) {
+    Start-Sleep -Milliseconds 500
+    if (-not (Get-Process -Id $want -ErrorAction SilentlyContinue)) { break }
+  }
+  if (Get-Process -Id $want -ErrorAction SilentlyContinue) {
+    Log "WARN: pid $want still running after 30s"
+    exit 1
+  }
+  Log 'stop: injector stopped and page translation removed (the app and its debug port stay up)'
   exit 0
 }
 
@@ -347,10 +465,19 @@ if (-not $App) {
 if (-not (Test-Path $App)) { Log "ABORT: app not found: $App"; exit 1 }
 $AppName = [System.IO.Path]::GetFileNameWithoutExtension($App)
 
+if ($Shortcut) {
+  $dir = if ($ShortcutDir) { $ShortcutDir } else { [Environment]::GetFolderPath('Desktop') }
+  if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+  $lnkPath = Join-Path $dir $linkName
+  if (New-Shortcut $lnkPath) {
+    Log "shortcut created: $lnkPath (starts the translated build, original icons untouched)"
+    exit 0
+  }
+  exit 1
+}
+
 if ($Install) {
-  Install-Redirect | Out-Null
-  Log 'installed'
-  exit 0
+  if (Install-Redirect) { Log 'installed'; exit 0 } else { exit 1 }
 }
 
 function Stop-App {
@@ -358,7 +485,11 @@ function Stop-App {
   if ($procs.Count -eq 0) { return }
   Log "closing $($procs.Count) running $AppName process(es)"
   foreach ($p in $procs) { try { $null = $p.CloseMainWindow() } catch {} }
-  Start-Sleep -Seconds 3
+  $waited = 0
+  while ($waited -lt $CloseWaitSeconds -and (Get-Process -Name $AppName -ErrorAction SilentlyContinue)) {
+    Start-Sleep -Seconds 1
+    $waited++
+  }
   foreach ($p in @(Get-Process -Name $AppName -ErrorAction SilentlyContinue)) {
     try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch {}
   }
@@ -366,11 +497,20 @@ function Stop-App {
     if (-not (Get-Process -Name $AppName -ErrorAction SilentlyContinue)) { break }
     Start-Sleep -Milliseconds 500
   }
-  for ($i = 0; $i -lt 30; $i++) {
-    if (-not (PortOpen $Port)) { break }
-    Start-Sleep -Milliseconds 500
+  # Only wait for the port if our own app was the one holding it; a port owned
+  # by some other program is skipped instead of costing another 15 seconds.
+  if ((PortOwner $Port) -and (PortOwnedByApp $Port $AppName)) {
+    for ($i = 0; $i -lt 30; $i++) {
+      if (-not (PortOpen $Port)) { break }
+      Start-Sleep -Milliseconds 500
+    }
   }
 }
+
+# Get Node before closing the app: a failed download should not leave the user
+# with a restarted, untranslated app.
+$node = Ensure-Node
+if (-not $node) { Fail "no node.exe >= $MinNodeMajor, cannot start the injector" }
 
 Stop-App
 
@@ -405,23 +545,22 @@ for ($attempt = 1; $attempt -le 3 -and -not $ready; $attempt++) {
   }
 }
 
-if (-not $ready) { Log 'WARN: debug port never opened; the app runs untranslated'; exit 1 }
+if (-not $ready) { Fail 'debug port never opened; the app runs untranslated' }
 Log "debug port is open on $Port and owned by $AppName"
 
-$node = Ensure-Node
-if (-not $node) { Log "WARN: no node.exe >= $MinNodeMajor, cannot start the injector"; exit 1 }
-
 # An injector from a previous run may still be attached to an old port; it is
-# stopped so the new one starts clean.
+# asked to stop so the new one starts clean.
 if (Test-Path $PidFile) {
   $oldPid = (Get-Content -LiteralPath $PidFile -ErrorAction SilentlyContinue | Select-Object -First 1)
   if ($oldPid) {
     $proc = Get-Process -Id $oldPid -ErrorAction SilentlyContinue
     if ($proc -and $proc.ProcessName -eq 'node') {
       Log "stopping previous injector (pid $oldPid)"
-      $env:APP_ZH_HOME = $PresetDir
-      & $node $inj --stop | Out-Null
-      Start-Sleep -Seconds 1
+      Set-Content -LiteralPath $StopFile -Value ([string]$oldPid) -Encoding ASCII
+      for ($i = 0; $i -lt 20; $i++) {
+        if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }
+        Start-Sleep -Milliseconds 500
+      }
     }
   }
 }
@@ -430,19 +569,40 @@ $env:APP_ZH_PORT = "$Port"
 $env:APP_ZH_HOME = $PresetDir
 $p = Start-Process -FilePath $node -ArgumentList "`"$inj`"" -WindowStyle Hidden -PassThru
 Set-Content -LiteralPath $PidFile -Value $p.Id -Encoding ASCII
+$state = [ordered]@{
+  port = $Port
+  preset = $Preset
+  app = $App
+  injectorPid = $p.Id
+  startedAt = (Get-Date).ToString('o')
+}
+try { Set-Content -LiteralPath $ActiveFile -Value ($state | ConvertTo-Json) -Encoding UTF8 } catch {}
 Log "injector started (pid $($p.Id), port $Port, preset $Preset)"
 
 Start-Sleep -Seconds 10
-try {
-  $env:APP_ZH_PORT = "$Port"
-  $env:APP_ZH_HOME = $PresetDir
-  & $node $inj --verify | Out-Null
-  Log 'verification written to logs/verify.json'
-} catch { Log "verify failed: $($_.Exception.Message)" }
+$verified = $false
+for ($try = 1; $try -le 3 -and -not $verified; $try++) {
+  if ($p.HasExited) { break }
+  try {
+    $env:APP_ZH_PORT = "$Port"
+    $env:APP_ZH_HOME = $PresetDir
+    & $node $inj --verify | Out-Null
+  } catch { Log "verify failed: $($_.Exception.Message)" }
+  if (Test-Path $VerifyFile) {
+    try {
+      $v = Get-Content -LiteralPath $VerifyFile -Raw -Encoding UTF8 | ConvertFrom-Json
+      $okPages = @($v | Where-Object { $_.ok -eq $true })
+      if ($okPages.Count -gt 0) { $verified = $true; break }
+    } catch {}
+  }
+  if ($try -lt 3) { Start-Sleep -Seconds 3 }
+}
 
-# After a successful launch the desktop / Start Menu shortcuts for the app are
-# redirected here, so the next double-click on the app icon starts the
-# translated build without going through this script by hand.
+if ($p.HasExited) { Fail "the injector exited (code $($p.ExitCode)); see logs/inject.log" }
+if (-not $verified) { Fail "the injector did not translate any page; see logs/verify.json and logs/inject.log" }
+Log 'verification passed: at least one page reports a working engine'
+
+# Only now, with a verified working engine, redirect the app's own shortcuts.
 if (-not $NoInstall) {
   try { Install-Redirect | Out-Null } catch { Log "WARN: could not redirect shortcuts: $($_.Exception.Message)" }
 }

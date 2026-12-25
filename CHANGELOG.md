@@ -1,5 +1,45 @@
 # Changelog
 
+## v0.2.0 (2026-12-25)
+
+审阅清单（P0–P2）整改。
+
+- **快捷方式安装幂等、卸载完整**（P0-1）：新增 `Find-LauncherShortcuts`，已重定向过就不再新建；
+  备份改成 JSON（`shortcut-backup.json`），记录 target / args / workingDirectory / icon / windowStyle /
+  description 与 `createdByTool`；`uninstall` 只还原仍指向本启动器的快捷方式、不复活用户已删除的图标、
+  删除本工具创建的兜底快捷方式、失败项保留以便重试；兼容读取旧的 `shortcut-backup.tsv`。
+- **ps1 纯 ASCII**（P0-2）：`中文版` 等名字移到 `preset.json` 的 `shortcutSuffix`，脚本不再含非 ASCII 字面量；
+  测试里加了 ASCII 检查。
+- **协作式停止 + `dispose()`**（P0-3）：`translator.js` 新增 `dispose()`（断开 observer、清定时器与监听、
+  还原文本/属性/标题、删掉 `window.__appZh`）；`--stop` 与启动器 `-Stop` 改写 `logs/stop.request`，
+  注入器在主循环里认领后 dispose 全部页面再退出；不再直接对 pid 发信号（保留 `--force` 强杀）；
+  启动器停止不再需要 Node。
+- **自检真正生效**（P0-4）：`--verify` 汇总 `ok` 与 `errors()`，没有任何可用页面时退出码 1；
+  `attach` / 热重载检查 `Runtime.evaluate` 的 `exceptionDetails`；启动器在 10 秒后最多验 3 次，
+  通过才重定向快捷方式，失败写 `logs/last-error.txt` 并以 1 退出。
+- **`-Shortcut` 修好**（P1-5）：先解析并校验 `$App` 再建图标（IconLocation 不再是 `,0`），
+  参数带 `-NoInstall`，支持 `-ShortcutDir`，失败返回非 0。
+- **端口/状态持久化**（P1-6）：启动器写 `logs/active.json`（port / preset / app / injectorPid / startedAt）；
+  `inject.mjs` 新增 `--preset`，端口默认取 active.json → `APP_ZH_PORT` → 9229；`coverage.mjs` 同样读取。
+- **translator 热重载**（P1-7）：任何 pack 变化都走「dispose → 替换 new-document 脚本 → 重新注入」，
+  引擎代码改动对已打开的页面立即生效；`loadPack` 用 `vm.Script` 预检语法，坏文件保留旧包。
+- **形状/规则校验**（P1-8）：`rules.json` 每项必须是编译得过的 `[regex, template]`，字典值必须是非空字符串；
+  页面侧 `buildRules` / `buildMap` 同样做防御性过滤并记入 `__appZhErrors`。
+- **还原边界**（P1-9）：`document.title` 也记录并还原、纳入 audit；属性/输入值记录改成「最近一次写入」；
+  `reload()` 清空 `usedKeys`。
+- **防重入**（P2-12）：引擎跳过自己刚写过的值，宽规则不再在重复扫描时追加。
+- **coverage 口径**（P2-13）：不再按 `^\d` 过滤（`3 files`、`2 hours ago` 会出现在报告里），
+  兜底扫描补上 submit/button 的 value。
+- **`expect` 生效**（P2-14）：`preset.json` 的 `expect`（Capy 为 `^capy://`）限制注入的页面，
+  coverage 用同一规则选页；不匹配的 WARN 只在状态变化时记一次。
+- **lint 与词典**（P2-15）：lint 扫描原始文本检测完全重复的 key，并对首尾空白告警；
+  词典里 `"Everyone at "` 的尾随空格已去除。
+- **启动器细节**（P2-16）：先准备 Node 再关应用；端口释放等待只在端口属于目标应用时进行；
+  `-CloseWaitSeconds`（默认 8）可调优雅关闭等待；致命错误写 `logs/last-error.txt`。
+- **verify 默认不含正文采样**（P2-17），需要时 `--sample`；SECURITY/README 说明日志可能含界面内容。
+- **测试**：translator 50 项、injector 30 项、新增 `tests/launcher.test.ps1`（Windows PowerShell 5.1，25 项）；
+  CI 增加 `windows-latest` job、测试文件语法检查与 README 计数一致性检查。
+
 ## v0.1.9 (2026-12-25)
 
 补上运行状态区的四处文案：

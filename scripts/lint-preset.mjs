@@ -31,7 +31,48 @@ function readJson(file, label) {
   catch (e) { fail(`${label} is not valid JSON: ${e.message}`); return null; }
 }
 
-const dict = readJson(path.join(DIR, "dict.json"), "dict.json");
+/* JSON.parse silently keeps only the last of two identical keys, so a real
+ * duplicate in the file can only be found by scanning the raw text. */
+function rawTopLevelKeys(text) {
+  const keys = [];
+  let depth = 0;
+  let i = 0;
+  let inStr = false;
+  let buf = "";
+  let expectKey = false;
+  while (i < text.length) {
+    const ch = text[i];
+    if (inStr) {
+      if (ch === "\\") { buf += ch + text[i + 1]; i += 2; continue; }
+      if (ch === '"') {
+        inStr = false;
+        if (depth === 1 && expectKey) { keys.push(buf); expectKey = false; }
+      } else buf += ch;
+      i++;
+      continue;
+    }
+    if (ch === '"') { inStr = true; buf = ""; i++; continue; }
+    if (ch === "{") { depth++; if (depth === 1) expectKey = true; i++; continue; }
+    if (ch === "}") { depth--; i++; continue; }
+    if (ch === "," && depth === 1) expectKey = true;
+    i++;
+  }
+  return keys;
+}
+
+const dictFile = path.join(DIR, "dict.json");
+if (fs.existsSync(dictFile)) {
+  const raw = fs.readFileSync(dictFile, "utf8");
+  const seen = new Set();
+  const dups = new Set();
+  for (const k of rawTopLevelKeys(raw)) {
+    if (seen.has(k)) dups.add(k);
+    seen.add(k);
+  }
+  for (const k of dups) fail(`dict.json declares the key "${k}" more than once`);
+}
+
+const dict = readJson(dictFile, "dict.json");
 let dictCount = 0;
 if (dict) {
   if (typeof dict !== "object" || Array.isArray(dict)) {
@@ -46,6 +87,7 @@ if (dict) {
       if (!n) { fail(`dict key "${k}" is empty after trimming`); continue; }
       if (seen.has(n)) fail(`duplicate key after normalising whitespace: "${k}" and "${seen.get(n)}"`);
       else seen.set(n, k);
+      if (k !== k.trim()) warn(`dict key "${k}" has outer whitespace`);
       if (n === norm(v)) identities.push(k);
     }
     if (identities.length) {

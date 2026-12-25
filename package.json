@@ -1,12 +1,21 @@
 {
   "name": "electron-zh-runtime",
-  "version": "0.1.9",
+  "version": "0.2.0",
   "private": true,
   "description": "Runtime Chinese UI translation for Electron desktop apps, injected over the DevTools protocol without touching app.asar.",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=22" },
-  "keywords": ["electron", "i18n", "localization", "chinese", "devtools-protocol", "translator"],
+  "engines": {
+    "node": ">=22"
+  },
+  "keywords": [
+    "electron",
+    "i18n",
+    "localization",
+    "chinese",
+    "devtools-protocol",
+    "translator"
+  ],
   "scripts": {
     "test": "node test-translator.mjs && node test-inject.mjs",
     "lint": "node scripts/lint-preset.mjs --preset capy",

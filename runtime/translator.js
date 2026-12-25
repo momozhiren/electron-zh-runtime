@@ -7,6 +7,7 @@
  */
 (function () {
   "use strict";
+  var VERSION = 2;
   if (window.__appZhInjected) { if (window.__appZh) window.__appZh.refresh(); return; }
   window.__appZhInjected = true;
 
@@ -19,11 +20,23 @@
   /* Rules are regexes, so long strings are capped before they run. Exact
    * dictionary hits are a hash lookup and are allowed at any length. */
   var MAX_RULE_LEN = 160;
+  var MISS_CACHE_LIMIT = 20000;
+
+  function noteError(e) {
+    try {
+      var errs = window.__appZhErrors || (window.__appZhErrors = []);
+      if (errs.length < 50) errs.push(String((e && e.message) || e));
+    } catch (e2) {}
+  }
 
   function buildMap(d) {
     var m = Object.create(null);
+    if (!d || typeof d !== "object") return m;
     for (var k in d) {
-      if (!d[k]) continue;
+      if (typeof d[k] !== "string" || !d[k]) {
+        if (d[k]) noteError("dict[" + k + "] is not a string");
+        continue;
+      }
       var key = norm(k);
       if (key) m[key] = d[k];
     }
@@ -32,8 +45,15 @@
 
   function buildRules(raw) {
     var out = [];
+    if (!Array.isArray(raw)) return out;
     for (var i = 0; i < raw.length; i++) {
-      try { out.push({ re: new RegExp(raw[i][0]), zh: raw[i][1] }); } catch (e) {}
+      var row = raw[i];
+      if (!Array.isArray(row) || typeof row[0] !== "string" || typeof row[1] !== "string") {
+        noteError("rules[" + i + "] is not [regex, template]");
+        continue;
+      }
+      try { out.push({ re: new RegExp(row[0]), zh: row[1] }); }
+      catch (e) { noteError("rules[" + i + "] does not compile: " + (e && e.message)); }
     }
     return out;
   }
@@ -50,6 +70,7 @@
   /* Strings that already failed every lookup. React re-renders resend the same
    * text constantly; without this cache each one re-runs all the rules. */
   var missCache = Object.create(null);
+  var missCount = 0;
 
   function translateGroup(g) {
     if (map[g]) usedKeys[g] = 1;
@@ -87,7 +108,11 @@
         }
       }
     }
-    if (!res) missCache[t] = 1;
+    if (!res) {
+      if (missCount >= MISS_CACHE_LIMIT) { missCache = Object.create(null); missCount = 0; }
+      missCache[t] = 1;
+      missCount++;
+    }
     return res;
   }
 
@@ -107,13 +132,20 @@
 
   /* What this engine wrote, so a dictionary reload can undo it. Only the exact
    * value we produced is reverted; if the app has since rewritten the node we
-   * leave it alone instead of restoring a stale original. */
+   * leave it alone instead of restoring a stale original. Each entry always
+   * holds the most recent write. */
   var wroteText = new WeakMap();
   var wroteAttrs = new WeakMap();
+  var wroteTitle = null;
 
   function translateTextNode(node) {
     var raw = node.nodeValue;
     if (!raw || !raw.trim()) return;
+    var rec = wroteText.get(node);
+    /* Already our own output: a rule that matches its own translation must not
+     * be applied a second time on the next sweep. */
+    if (rec && rec.to === raw) return;
+    if (!/[A-Za-z]/.test(raw)) return;
     if (node.parentElement && skipped(node.parentElement)) return;
     var v = lookup(raw);
     if (!v) return;
@@ -130,12 +162,14 @@
     if (!el || el.nodeType !== 1 || skipped(el)) return;
     for (var i = 0; i < ATTRS.length; i++) {
       var val = el.getAttribute(ATTRS[i]);
-      if (!val) continue;
+      if (!val || !/[A-Za-z]/.test(val)) continue;
+      var rec = wroteAttrs.get(el);
+      var prev = rec && rec[ATTRS[i]];
+      if (prev && prev.to === val) continue;
       var v = lookup(val);
       if (v && v !== val) {
-        var rec = wroteAttrs.get(el);
         if (!rec) { rec = {}; wroteAttrs.set(el, rec); }
-        if (!(ATTRS[i] in rec)) rec[ATTRS[i]] = { from: val, to: v };
+        rec[ATTRS[i]] = { from: val, to: v };
         el.setAttribute(ATTRS[i], v);
         stats.attr++;
       }
@@ -147,11 +181,14 @@
     var type = (el.getAttribute("type") || "").toLowerCase();
     if (type !== "submit" && type !== "button") return;
     var rawValue = el.value;
+    if (!rawValue || !/[A-Za-z]/.test(rawValue)) return;
+    var rec2 = wroteAttrs.get(el);
+    var prev = rec2 && rec2.value;
+    if (prev && prev.to === rawValue) return;
     var v2 = lookup(rawValue);
     if (v2 && v2 !== rawValue) {
-      var rec2 = wroteAttrs.get(el);
       if (!rec2) { rec2 = {}; wroteAttrs.set(el, rec2); }
-      if (!("value" in rec2)) rec2["value"] = { from: rawValue, to: v2 };
+      rec2.value = { from: rawValue, to: v2 };
       el.value = v2;
       stats.attr++;
     }
@@ -208,6 +245,8 @@
       if (lookup(t)) translated[t] = 1;
       else remaining[t] = 1;
     }
+    if (wroteTitle && document.title === wroteTitle.to) consider(wroteTitle.from);
+    else consider(document.title);
     var root = document.body || document.documentElement;
     if (root && typeof document.createTreeWalker === "function") {
       var w = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, null);
@@ -246,13 +285,21 @@
   }
 
   function translateTitle() {
-    var v = lookup(document.title);
-    if (v && document.title !== v) document.title = v;
+    var cur = document.title;
+    if (!cur || !/[A-Za-z]/.test(cur)) return;
+    if (wroteTitle && wroteTitle.to === cur) return;
+    var v = lookup(cur);
+    if (v && v !== cur) {
+      wroteTitle = { from: cur, to: v };
+      document.title = v;
+    }
   }
 
   /* Undo everything this engine wrote, so a dictionary reload starts from the
    * app's own text. Nodes the app has rewritten since are left untouched. */
   function revertAll() {
+    if (wroteTitle && document.title === wroteTitle.to) document.title = wroteTitle.from;
+    wroteTitle = null;
     var root = document.body || document.documentElement;
     if (!root) return 0;
     var n = 0;
@@ -283,18 +330,19 @@
   }
 
   var queued = null;
-  function noteError(e) {
-    try {
-      var errs = window.__appZhErrors || (window.__appZhErrors = []);
-      if (errs.length < 50) errs.push(String((e && e.message) || e));
-    } catch (e2) {}
-  }
+  var disposed = false;
+  var timers = [];
+  var intervalId = null;
+  var visibilityHandler = null;
+
   function schedule(root) {
+    if (disposed) return;
     if (queued) { queued.push(root); return; }
     queued = [root];
     setTimeout(function () {
       var roots = queued;
       queued = null;
+      if (disposed) return;
       for (var i = 0; i < roots.length; i++) {
         try { walk(roots[i]); } catch (e) { noteError(e); }
       }
@@ -303,6 +351,7 @@
   }
 
   var observer = new MutationObserver(function (records) {
+    if (disposed) return;
     for (var i = 0; i < records.length; i++) {
       var r = records[i];
       if (r.type === "characterData") {
@@ -321,13 +370,15 @@
   });
 
   function start() {
+    if (disposed) return;
     try { walk(document.body || document.documentElement); } catch (e) {}
     try { translateTitle(); } catch (e) {}
-    setTimeout(function () { schedule(document.body || document.documentElement); }, 800);
-    setTimeout(function () { schedule(document.body || document.documentElement); }, 2500);
-    document.addEventListener("visibilitychange", function () { schedule(document.body || document.documentElement); });
+    timers.push(setTimeout(function () { schedule(document.body || document.documentElement); }, 800));
+    timers.push(setTimeout(function () { schedule(document.body || document.documentElement); }, 2500));
+    visibilityHandler = function () { schedule(document.body || document.documentElement); };
+    document.addEventListener("visibilitychange", visibilityHandler);
     if (typeof setInterval === "function") {
-      setInterval(function () { try { refreshInputs(); } catch (e) { noteError(e); } }, 2000);
+      intervalId = setInterval(function () { try { refreshInputs(); } catch (e) { noteError(e); } }, 2000);
     }
     observer.observe(document.documentElement, {
       childList: true,
@@ -339,6 +390,7 @@
   }
 
   window.__appZh = {
+    version: VERSION,
     size: Object.keys(map).length,
     rules: rules.length,
     stats: stats,
@@ -353,6 +405,8 @@
       if (d) map = buildMap(d);
       if (r) rules = buildRules(r);
       missCache = Object.create(null);
+      missCount = 0;
+      usedKeys = Object.create(null);
       window.__appZh.size = Object.keys(map).length;
       window.__appZh.rules = rules.length;
       stats.text = 0;
@@ -364,10 +418,30 @@
     },
     /* Incremental merge, kept for callers that only add entries. */
     setDict: function (d) {
-      for (var key2 in d) { if (d[key2]) map[norm(key2)] = d[key2]; }
+      for (var key2 in d) { if (typeof d[key2] === "string" && d[key2]) map[norm(key2)] = d[key2]; }
       missCache = Object.create(null);
+      missCount = 0;
       window.__appZh.size = Object.keys(map).length;
       schedule(document.body || document.documentElement);
+    },
+    /* Tear it all down: used by `inject.mjs --stop` and by a code hot reload,
+     * so the page goes back to the app's own text and nothing keeps running. */
+    dispose: function () {
+      disposed = true;
+      try { observer.disconnect(); } catch (e) {}
+      for (var i = 0; i < timers.length; i++) { try { clearTimeout(timers[i]); } catch (e) {} }
+      timers = [];
+      if (intervalId !== null) { try { clearInterval(intervalId); } catch (e) {} intervalId = null; }
+      if (visibilityHandler) {
+        try { document.removeEventListener("visibilitychange", visibilityHandler); } catch (e) {}
+        visibilityHandler = null;
+      }
+      queued = null;
+      var n = 0;
+      try { n = revertAll(); } catch (e) { noteError(e); }
+      try { delete window.__appZh; } catch (e) { window.__appZh = undefined; }
+      window.__appZhInjected = false;
+      return n;
     }
   };
 

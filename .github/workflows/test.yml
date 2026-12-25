@@ -6,7 +6,7 @@ on:
   pull_request:
 
 jobs:
-  test:
+  node:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -20,9 +20,43 @@ jobs:
           node --check scripts/coverage.mjs
           node --check scripts/lint-preset.mjs
           node --check scripts/count.mjs
+          node --check test-translator.mjs
+          node --check test-inject.mjs
       - name: Translator tests
         run: node test-translator.mjs
       - name: Injector tests
         run: node test-inject.mjs
       - name: Preset lint
         run: node scripts/lint-preset.mjs --preset capy
+      - name: README counts match the preset
+        run: |
+          node -e "
+          const fs = require('fs');
+          const c = JSON.parse(require('child_process').execSync('node scripts/count.mjs --preset capy --json').toString());
+          const readme = fs.readFileSync('README.md', 'utf8');
+          const docs = fs.readFileSync('docs/coverage.md', 'utf8');
+          let bad = 0;
+          for (const text of [readme, docs]) {
+            if (!text.includes(String(c.entries))) { console.error('missing entry count ' + c.entries); bad++; }
+            if (!text.includes(String(c.rules) + ' 条')) { console.error('missing rule count ' + c.rules); bad++; }
+          }
+          if (bad) process.exit(1);
+          console.log('counts in docs: ' + c.entries + ' entries, ' + c.rules + ' rules');
+          "
+
+  windows-launcher:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Translator tests
+        run: node test-translator.mjs
+      - name: Injector tests
+        run: node test-inject.mjs
+      - name: Preset lint
+        run: node scripts/lint-preset.mjs --preset capy
+      - name: Launcher tests (Windows PowerShell 5.1)
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests\launcher.test.ps1

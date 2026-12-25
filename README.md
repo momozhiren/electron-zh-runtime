@@ -1,7 +1,10 @@
 # electron-zh-runtime
 
-给**任何 Electron 桌面应用**做简体中文界面的运行时汉化引擎：不改安装包、不重打包、不写注册表，
-删掉这个文件夹就等于卸载。附带一份 **Capy Desktop 0.13.x** 的现成词典（1986 条词条 + 39 条动态规则）。
+给 **Windows 上的 Electron 桌面应用**做简体中文界面的运行时汉化引擎：不改安装包、不重打包、不写注册表。
+附带一份 **Capy Desktop 0.13.x** 的现成词典（1986 条词条 + 39 条动态规则）。
+
+> 卸载顺序：先 `start-app.bat uninstall` + `start-app.bat stop`，再删除这个文件夹——
+> 因为安装时会把应用的快捷方式改成指向这里的启动器。
 
 > 非官方社区项目，与任何被汉化的应用厂商无关。只做界面文本替换，不修改、不重新分发被汉化应用的任何代码或资源。
 
@@ -61,13 +64,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 
 启动器做的事：
 
-1. 关掉正在运行的实例（Electron 单实例锁，运行中无法注入）；
+0. 先把 Node 准备好（缺了会下载便携版）——下载失败就不动应用；
+1. 关掉正在运行的实例（Electron 单实例锁，运行中无法注入；先尝试关闭窗口，`-CloseWaitSeconds` 秒后才强杀）；
 2. **从 9229 起找一个空闲端口**，并校验监听该端口的是不是目标应用（Electron 辅助进程持有端口时会向上查父进程）；
    端口被别的程序占着就换下一个，不会把词典注进别人的 Chromium；
 3. 带 `--remote-debugging-address=127.0.0.1 --remote-debugging-port=<端口>` 启动，轮询端口，**打不开自动重试**
    （最多 3 次，实测偶发端口残留会失败一次）；
-4. 停掉上一个注入器、启动新的，10 秒后写一份自检结果到 `logs/verify.json`；
-5. 把应用的快捷方式重定向到本启动器（`-NoInstall` 可关），下次点原图标即可。
+4. 让上一个注入器退出、启动新的，把实际端口写进 `logs/active.json`，10 秒后跑 `--verify` 自检；
+   **自检失败（没有任何页面报出可用的引擎，或注入器自己退出了）就不动快捷方式**，把原因写进
+   `logs/last-error.txt` 并以非 0 退出；
+5. 自检通过后再把应用的快捷方式重定向到本启动器（`-NoInstall` 可关），下次点原图标即可。
 
 停止汉化：`.\runtime\start-app.bat stop [preset]`（或 `node runtime\inject.mjs --stop`）。
 应用关掉 30 秒后注入器也会自己退出并清理 pid 文件。
@@ -85,26 +91,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 
 | 路径 | 说明 |
 |---|---|
-| `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、词典热重载、`--dump` / `--verify` / `--stop` / `--expect` / `--idle` |
-| `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver + `reload()`（零依赖） |
+| `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、热重载（词典/规则/引擎代码）、`--preset` / `--dump` / `--verify` / `--stop` / `--expect` / `--idle` |
+| `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver + `reload()` / `dispose()` / `audit()`（零依赖） |
 | `runtime/start-app.ps1` / `.bat` / `.vbs` | 启动器：关旧实例、找空闲端口、校验端口归属、拉起注入器、自检、`stop` 子命令；`.vbs` 是给快捷方式用的无窗口壳（`wscript.exe` 启动，不会闪黑框） |
 | `presets/capy/dict.json` | Capy 0.13.x 词典，1986 条，按英文原文大小写精确匹配 |
 | `presets/capy/rules.json` | 39 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
 | `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 + 从未命中的词条（`unused`） |
 | `scripts/lint-preset.mjs` | 词典/规则体检：重复 key、未锚定正则、恒等条目、未用捕获组 |
 | `scripts/count.mjs` | 输出实测词条数与规则数，用来核对文档数字 |
-| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 36 项断言 + 注入器端到端 22 项断言（`min-ws` 是假冒 CDP 端点） |
+| `test-translator.mjs` / `test-inject.mjs` / `min-ws.mjs` | 零依赖测试：引擎 50 项断言 + 注入器端到端 30 项断言（`min-ws` 是假冒 CDP 端点） |
+| `tests/launcher.test.ps1` | Windows 启动器测试（Windows PowerShell 5.1，无 Pester）：快捷方式重定向/幂等/还原、`-Shortcut`、停止 |
 | `SECURITY.md` | 调试端口的安全边界，**用前请读** |
 | `docs/how-it-works.md` | 原理、失败模式、被跳过的区域 |
 | `docs/coverage.md` | Capy 0.13.2 的实测覆盖率与「故意不翻」清单 |
 
 ## 给别的应用/别的语言用
 
-1. 复制 `presets/capy` 成 `presets/yourapp`；
-2. 用 `node runtime/inject.mjs --dump`（应用在跑的时候）导出界面上还没翻译的英文 → `logs/dom-strings.json`；
-3. 在 `dict.json` 里补 `"English": "中文"`，动态句式写进 `rules.json`；
+1. 复制 `presets/capy` 成 `presets/yourapp`，改 `preset.json` 的 `app` / `port` / `name`，
+   其中 `expect` 用来限定只注入哪些页面 URL（例如 `"^capy://"`）；
+2. 用 `node runtime/inject.mjs --preset yourapp --dump`（应用在跑的时候）导出界面上还没翻译的英文 → `presets/yourapp/logs/dom-strings.json`；
+   端口默认读 `logs/active.json`（启动器写入的实际端口），也可以显式 `--port`；
+3. 在 `dict.json` 里补 `"English": "中文"`，动态句式写进 `rules.json`，改完先 `node scripts/lint-preset.mjs --preset yourapp`；
 4. **不用重启**：注入器每 2 秒检查一次 dict / rules / translator 的修改时间和大小，变了就热重载
-   （先撤掉旧注入脚本再挂新的，页面里的 `reload()` 会还原上轮改写并重译）；JSON 写坏时保留旧词典继续跑。
+   —— 先 `dispose()` 掉页面里的旧引擎再注入新的一份，所以**连 `translator.js` 的代码改动也会立刻生效**；
+   文件写坏（JSON 错、规则形状不对、引擎语法错）时保留上一份 pack 并记日志。
 
 ## 已知限制
 
@@ -118,7 +128,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 - **日期/数字格式**跟系统区域设置走，不受词典影响。
 - **必须是 Electron**（内部是 Chromium 渲染）：Tauri/WebView2 应用需要把调试开关换成
   `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 之类的等价物。
-- 只在 Windows 上实测过；`.ps1` 启动脚本在 macOS/Linux 需要改写。
+- **只面向 Windows**，且要求应用能直接以 exe 启动、进程名可识别（Electron 子进程同名）。
+  MS Store / Squirrel 包装的应用、需要自定义启动参数的应用不适用：启动器重定向快捷方式时
+  会把原参数备份下来用于还原，但不会把它们转发给应用。
+- **日志里可能有界面内容**：`logs/verify.json`、`dom-strings.json`、`coverage.json` 是页面文本，
+  可能含线程标题、用户名等；提 issue 前先自己看一眼（`verify.json` 默认不再写入页面正文采样，
+  需要时加 `--sample`）。
 
 ## 许可
 

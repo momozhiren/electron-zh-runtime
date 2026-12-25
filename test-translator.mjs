@@ -125,10 +125,18 @@ const longKey = "A".repeat(200) + " tail";
   ok("dict hit wins over rule", texts(document)[0] === "短", texts(document)[0]);
 }
 {
-  /* A rule broad enough to match the translated output would re-translate on the
-   * later sweeps. Anchored English patterns, as rules.json uses, do not. */
-  const { document } = run({ Short: "短" }, [["^(.+)$", "规则命中"]], (b) => add(b, makeText("Short")));
-  ok("catch-all rule re-translates on resweep (pre-existing)", texts(document)[0] === "规则命中", texts(document)[0]);
+  /* A catch-all rule would match its own output on the next sweep; the engine
+   * remembers what it wrote and skips it, so the value stays put. */
+  const { document, win } = run({ Short: "短" }, [["^(.+)$", "规则命中"]], (b) => add(b, makeText("Short")));
+  win.__appZh.refresh();
+  win.__appZh.refresh();
+  ok("broad rule does not re-translate its own output", texts(document)[0] === "短", texts(document)[0]);
+}
+{
+  const { document, win } = run({}, [["^(.+)$", "$1！"]], (b) => add(b, makeText("Hello")));
+  win.__appZh.refresh();
+  win.__appZh.refresh();
+  ok("self-matching rule appends only once", texts(document)[0] === "Hello！", texts(document)[0]);
 }
 
 console.log("--- issue 2: reload / revert ---");
@@ -264,6 +272,47 @@ console.log("--- controlled input value: fallback sweep ---");
   text.value = "Settings";
   win.__appZh.refreshInputs();
   ok("user text inputs are never touched", text.value === "Settings", text.value);
+}
+
+console.log("--- document.title and attribute records ---");
+{
+  const document = buildDoc();
+  const win = makeWindow(document, { Settings: "设置" }, []);
+  ok("title translated", document.title === "设置", document.title);
+  win.__appZh.reload({ Settings: "设定" }, []);
+  ok("title re-translated on reload", document.title === "设定", document.title);
+  win.__appZh.reload({}, []);
+  ok("title reverted when the dictionary is emptied", document.title === "Settings", document.title);
+}
+{
+  const { document, win } = run({ Settings: "设置", Save: "保存" }, [], (b) => add(b, makeEl("DIV", { title: "Settings" })));
+  const el = document.body.children[0];
+  ok("title attribute translated", el.getAttribute("title") === "设置", el.getAttribute("title"));
+  el.setAttribute("title", "Save");
+  win.__appZh.refresh();
+  ok("a second English value is translated", el.getAttribute("title") === "保存", el.getAttribute("title"));
+  win.__appZh.reload({}, []);
+  ok("reload restores the most recent original", el.getAttribute("title") === "Save", el.getAttribute("title"));
+}
+{
+  const { win } = run({ Settings: "设置" }, [], (b) => add(b, makeText("Settings")));
+  ok("used lists the key before reload", win.__appZh.audit().used.includes("Settings"));
+  win.__appZh.reload({ Save: "保存" }, []);
+  ok("used is reset by reload", !win.__appZh.audit().used.includes("Settings"), JSON.stringify(win.__appZh.audit().used));
+}
+
+console.log("--- dispose ---");
+{
+  const { document, win } = run({ Settings: "设置" }, [], (b) => {
+    add(b, makeText("Settings"));
+    add(b, makeEl("DIV", { title: "Settings" }));
+  });
+  ok("translated before dispose", texts(document)[0] === "设置", texts(document)[0]);
+  win.__appZh.dispose();
+  ok("dispose reverts text", texts(document)[0] === "Settings", texts(document)[0]);
+  ok("dispose reverts attributes", document.body.children[1].getAttribute("title") === "Settings", document.body.children[1].getAttribute("title"));
+  ok("dispose removes the handle", win.__appZh === undefined && win.__appZhInjected === false, String(win.__appZh));
+  ok("engine version is exposed", !!(win.__appZhErrors === undefined || Array.isArray(win.__appZhErrors)));
 }
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -21,6 +21,8 @@ HTML/JS chunk。Chromium 自带 DevTools 协议，只要启动时带上 `--remot
 - **属性也翻**：`placeholder` / `title` / `aria-label` / `aria-description` / `aria-placeholder` / `alt`
   以及 `input[type=submit|button]` 的 value（受控输入框被 React 用 property 改写、不产生 mutation，
   所以另有 2 秒一次的兜底复查）。
+- **可逆**：引擎记住自己写过的每个值（文本 / 属性 / 标题）。`reload()` 先还原再按新词典重译，
+  `dispose()` 全部还原并停掉观察者和定时器（`stop` 和热重载都走它）。
 - **持续补译**：`MutationObserver` + 少量延时兜底扫描，React 重渲染、切路由、开新面板都会重新翻译。
 - **审计接口**：`window.__appZh.audit()` 返回 `{ translated, remaining, used }`，`--dump` 与
   `scripts/coverage.mjs` 都调它，所以工具的「还剩什么」和引擎的跳过规则是同一套口径。
@@ -40,7 +42,7 @@ HTML/JS chunk。Chromium 自带 DevTools 协议，只要启动时带上 `--remot
 
 Electron 的 DevTools 服务是启动时绑定的：如果上一个实例的端口还没完全释放，新实例可能静默失败
 （进程带着 `--remote-debugging-port` 在跑，但端口没有监听）。启动器的处理是：先等旧进程和端口都
-释放，再启动；**端口 40 秒内没起来就杀掉重试，最多 3 次**（实测第三次基本必成）。
+释放，再启动；**端口 20 秒内（40 次 × 500ms）没起来就杀掉重试，最多 3 次**（实测第三次基本必成）。
 
 ## 已知边界
 
