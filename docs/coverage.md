@@ -31,8 +31,8 @@
 
 ## 数据
 
-- 词典：1981 条（`presets/capy/dict.json`）
-- 动态规则：30 条（`presets/capy/rules.json`）
+- 词典：1985 条（`presets/capy/dict.json`）
+- 动态规则：33 条（`presets/capy/rules.json`）
 - 引擎代码：`runtime/translator.js`、`runtime/inject.mjs`，无第三方依赖
 
 数字以 `node scripts/count.mjs --preset capy` 的输出为准。

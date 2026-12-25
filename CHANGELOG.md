@@ -1,5 +1,13 @@
 # Changelog
 
+## v0.1.9 (2026-12-25)
+
+补上「切换模型 / 额度」那条状态行（`Switched to Particle-1 · Capy credits unavailable`）：
+
+- 词典 +4：`Capy credits unavailable`、`Capy credits cannot fund this turn, so the organization's out-of-usage setting picked a free model`、`Switched to another model`、`Switched to Capy credits`
+- 规则 +3：`^Switched to (.+) · (.+)$` → `已切换到 $1 · $2`、`^Switched to (.+)$` → `已切换到 $1`、`^Switched provider to (.+)$` → `已切换服务商为 $1`（模型名保持英文，`$2` 会再查一次词典）
+- 词典 1985 条、规则 33 条；文档与仓库描述同步。
+
 ## v0.1.8 (2026-12-24)
 
 - **快捷方式不再闪终端窗口**：新增 `runtime/start-app.vbs`，重定向后的快捷方式和 `shortcut` 子命令生成的快捷方式现在指向 `wscript.exe` + 这个 vbs 壳。`powershell.exe` 是控制台程序，`-WindowStyle Hidden` 只能事后隐藏，所以每次双击都会闪一下黑框；`wscript.exe` 是 GUI 程序，不会。

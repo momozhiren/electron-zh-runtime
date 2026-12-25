@@ -1979,5 +1979,9 @@
   "use": "使用",
   "with ads isn't available in your region,": "（含广告）在你所在的地区不可用，",
   "⌘/Ctrl+Enter behavior": "⌘/Ctrl+Enter 行为",
-  "⌥/Alt+Enter behavior": "⌥/Alt+Enter 行为"
+  "⌥/Alt+Enter behavior": "⌥/Alt+Enter 行为",
+  "Capy credits unavailable": "Capy 额度不可用",
+  "Capy credits cannot fund this turn, so the organization's out-of-usage setting picked a free model": "Capy 额度无法支撑本轮，组织的「用量用尽」设置改用了免费模型",
+  "Switched to another model": "已切换到另一个模型",
+  "Switched to Capy credits": "已改用 Capy 额度"
 }
