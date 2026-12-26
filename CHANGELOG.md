@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.2.3 (2026-12-26)
+
+合并 dsh 巡检补丁（`capy-zh-addendum.json`），词典 2007 → 2369 条、规则 39 → 76 条：
+
+- 页面标题（`… | Capy`）、Issues 筛选 aria-label、日期/时间/时长（`Dec 26, 2026`、`1:24 PM`、`5m 48s`）、
+  计数与 Token（`17 skills`、`153.5K of 400K token budget used, 38%`、`106.1M tokens`）、
+  线程活动（`Paired device · …`、`Image #1`、`Machine, …, worktree`、`Copy …`、`Loading …`）等动态文案；
+- 修正 `touches?` 规则写法为 `touch(?:es)?`，`1 touch` 现在能翻译；
+- 词典补 51 个品牌/模型名恒等条目，避免宽规则误伤。
+
+另外修了本机启动器：`D:\capy\汉化\start-capy-zh.ps1` 原来写死 9229 且不校验占用，9229 被占用时三次重试全失败；
+现在会从 9229 起找空闲端口、校验监听端口的是不是 Capy、停止旧注入器改用 `logs/stop.request`、
+自检失败时写明确日志（`verification failed`）。
+
 ## v0.2.2 (2026-12-26)
 
 - 补 Capy 0.14.0「新版本说明」弹窗文案（词典 +12 → 2007 条）：`Docks for your own machines, and Office file previews`、`On paid plans, run cloud threads on your own machines with Docker, or any provider through your own script`、`Office file previews`、`Read .docx files as pages, .pptx decks as slides, and .xlsx workbooks with their formatting and charts`、`A stronger agent for long threads`、`On a Claude subscription, long threads keep more of their earlier work through compaction and recover instead of stopping`、`Settling is your choice`、`Threads settle on their own only if you turn it on...`（含带 `**Unsettle**` 的整句与拆开的两段）、`Unsettle`、`Got it`、`All releases`

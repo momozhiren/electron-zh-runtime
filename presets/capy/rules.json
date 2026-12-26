@@ -1,13 +1,5 @@
 [
   [
-    "^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([A-Za-z]{3}) (\\d{1,2}), (\\d{4}) \\(([^)]+)\\), (\\d+) touches?$",
-    "$4年$2$3日 $1，$6 次活动（$5）"
-  ],
-  [
-    "^(.+), (\\d+) touches?$",
-    "$1，$2 次活动"
-  ],
-  [
     "^(.+) vs last period$",
     "较上周期 $1"
   ],
@@ -154,5 +146,161 @@
   [
     "^Waiting on (.+)$",
     "等待：$1"
+  ],
+  [
+    "^(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday), ([A-Za-z]{3}) (\\d{1,2}), (\\d{4}) \\(([^)]+)\\), (\\d+) touch(?:es)?$",
+    "$4年$2$3日 $1，$6 次活动（$5）"
+  ],
+  [
+    "^(.+), (\\d+) touch(?:es)?$",
+    "$1，$2 次活动"
+  ],
+  [
+    "^(\\d+) touch(?:es)?$",
+    "$1 次活动"
+  ],
+  [
+    "^(.+) \\| Capy$",
+    "$1 | Capy"
+  ],
+  [
+    "^Change (.+) filter operator, currently is either of$",
+    "更改「$1」筛选的运算符（当前为以下任一项）"
+  ],
+  [
+    "^Change (.+) filter value$",
+    "更改「$1」筛选值"
+  ],
+  [
+    "^Change filter match, currently (.+)$",
+    "更改筛选匹配方式（当前为 $1）"
+  ],
+  [
+    "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2}), (\\d{4})$",
+    "$3年$1$2日"
+  ],
+  [
+    "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2}), (\\d{1,2}):(\\d{2}) (AM|PM)$",
+    "$1$2日 $5$3:$4"
+  ],
+  [
+    "^(\\d{1,2}):(\\d{2}) (AM|PM)$",
+    "$3$1:$2"
+  ],
+  [
+    "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{4})$",
+    "$2年$1"
+  ],
+  [
+    "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2}) – (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2})$",
+    "$1$2日 – $3$4日"
+  ],
+  [
+    "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2})$",
+    "$1$2日"
+  ],
+  [
+    "^(\\d+)d (\\d+)h$",
+    "$1 天 $2 小时"
+  ],
+  [
+    "^(\\d+)h (\\d+)m$",
+    "$1 小时 $2 分钟"
+  ],
+  [
+    "^(\\d+)m (\\d+)s$",
+    "$1 分 $2 秒"
+  ],
+  [
+    "^(\\d+)h$",
+    "$1 小时"
+  ],
+  [
+    "^(\\d+)m$",
+    "$1 分钟"
+  ],
+  [
+    "^(\\d+)s$",
+    "$1 秒"
+  ],
+  [
+    "^(\\d+)ms$",
+    "$1 毫秒"
+  ],
+  [
+    "^(\\d+)d$",
+    "$1 天"
+  ],
+  [
+    "^(\\d+) skills?$",
+    "$1 个技能"
+  ],
+  [
+    "^(\\d+(?:\\.\\d+)?) of (\\d+(?:\\.\\d+)?) GB$",
+    "$1 / $2 GB"
+  ],
+  [
+    "^([\\d.]+[KMB]?) of ([\\d.]+[KMB]?) token budget used, (\\d+)%$",
+    "已使用 $1 / $2 Token 预算（$3%）"
+  ],
+  [
+    "^Paired device · (.+)$",
+    "已配对设备 · $1"
+  ],
+  [
+    "^Machine, (.+), current checkout$",
+    "机器：$1，当前检出"
+  ],
+  [
+    "^Machine, (.+), worktree$",
+    "机器：$1，工作树"
+  ],
+  [
+    "^Image #(\\d+)$",
+    "图片 #$1"
+  ],
+  [
+    "^Open Image #(\\d+): (.+)$",
+    "打开图片 #$1：$2"
+  ],
+  [
+    "^Preview Image #(\\d+)$",
+    "预览图片 #$1"
+  ],
+  [
+    "^This PC, (.+) on (.+)$",
+    "本机 $1（$2）"
+  ],
+  [
+    "^Plugins built in (.+)'s workspace, review what each one does before you add it$",
+    "$1 的工作区中构建的插件；添加前请查看每个插件的作用"
+  ],
+  [
+    "^Copy (.+)$",
+    "复制 $1"
+  ],
+  [
+    "^Loading (.+)$",
+    "正在加载 $1"
+  ],
+  [
+    "^(\\d+)% read from cache$",
+    "$1% 从缓存读取"
+  ],
+  [
+    "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\\d{1,2}), (\\d{1,2}):(\\d{2}) (AM|PM) (GMT[+-]\\d+(?::\\d+)?)$",
+    "$1$2日 $5$3:$4 $6"
+  ],
+  [
+    "^Creating and pushing the (.+) tag$",
+    "正在创建并推送 $1 标签"
+  ],
+  [
+    "^Thread usage, (.+) tokens$",
+    "线程用量，$1 个 Token"
+  ],
+  [
+    "^([\\d.,]+[KMB]?) tokens$",
+    "$1 个 Token"
   ]
 ]
