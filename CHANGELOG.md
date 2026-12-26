@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.1 (2026-12-26)
+
+- 补「新建拉取请求」弹窗与 GitHub 登录文案（词典 +9 → 1995 条）：`Open a pull request from a repository branch`、`Sign in with GitHub`、`Capy lists your repositories and opens pull requests as you`、`Create pull request`、`Head branch`、`Title`、`Pull request title`、`Describe the changes`、`Create as draft`
+
 ## v0.2.0 (2026-12-25)
 
 审阅清单（P0–P2）整改。

@@ -1984,5 +1984,14 @@
   "Capy credits cannot fund this turn, so the organization's out-of-usage setting picked a free model": "Capy 额度无法支撑本轮，组织的「用量用尽」设置改用了免费模型",
   "Switched to another model": "已切换到另一个模型",
   "Switched to Capy credits": "已改用 Capy 额度",
-  "Waiting on crew": "等待团队"
+  "Waiting on crew": "等待团队",
+  "Open a pull request from a repository branch": "从仓库分支创建拉取请求",
+  "Sign in with GitHub": "使用 GitHub 登录",
+  "Capy lists your repositories and opens pull requests as you": "Capy 会列出你的仓库，并以你的身份创建拉取请求",
+  "Create pull request": "创建拉取请求",
+  "Head branch": "源分支",
+  "Title": "标题",
+  "Pull request title": "拉取请求标题",
+  "Describe the changes": "描述这些改动",
+  "Create as draft": "创建为草稿"
 }

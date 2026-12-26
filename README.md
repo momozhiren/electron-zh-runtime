@@ -1,7 +1,7 @@
 # electron-zh-runtime
 
 给 **Windows 上的 Electron 桌面应用**做简体中文界面的运行时汉化引擎：不改安装包、不重打包、不写注册表。
-附带一份 **Capy Desktop 0.13.x** 的现成词典（1986 条词条 + 39 条动态规则）。
+附带一份 **Capy Desktop 0.13.x** 的现成词典（1995 条词条 + 39 条动态规则）。
 
 > 卸载顺序：先 `start-app.bat uninstall` + `start-app.bat stop`，再删除这个文件夹——
 > 因为安装时会把应用的快捷方式改成指向这里的启动器。
@@ -94,7 +94,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\runtime\start-app.ps1 -Pre
 | `runtime/inject.mjs` | CDP 注入器：发现页面目标、注入引擎、断线重连、热重载（词典/规则/引擎代码）、`--preset` / `--dump` / `--verify` / `--stop` / `--expect` / `--idle` |
 | `runtime/translator.js` | 页面内引擎：词典 + 规则 + 属性 + MutationObserver + `reload()` / `dispose()` / `audit()`（零依赖） |
 | `runtime/start-app.ps1` / `.bat` / `.vbs` | 启动器：关旧实例、找空闲端口、校验端口归属、拉起注入器、自检、`stop` 子命令；`.vbs` 是给快捷方式用的无窗口壳（`wscript.exe` 启动，不会闪黑框） |
-| `presets/capy/dict.json` | Capy 0.13.x 词典，1986 条，按英文原文大小写精确匹配 |
+| `presets/capy/dict.json` | Capy 0.13.x 词典，1995 条，按英文原文大小写精确匹配 |
 | `presets/capy/rules.json` | 39 条动态规则，`["正则", "替换模板"]`，模板里的 `$1` 会再用词典译一次 |
 | `scripts/coverage.mjs` | 巡检：逐路由统计剩余英文，输出覆盖率报告 + 从未命中的词条（`unused`） |
 | `scripts/lint-preset.mjs` | 词典/规则体检：重复 key、未锚定正则、恒等条目、未用捕获组 |
