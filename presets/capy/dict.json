@@ -1993,5 +1993,17 @@
   "Title": "标题",
   "Pull request title": "拉取请求标题",
   "Describe the changes": "描述这些改动",
-  "Create as draft": "创建为草稿"
+  "Create as draft": "创建为草稿",
+  "Got it": "知道了",
+  "All releases": "全部发布说明",
+  "Docks for your own machines, and Office file previews": "用 Dock 跑自己的机器，以及 Office 文件预览",
+  "On paid plans, run cloud threads on your own machines with Docker, or any provider through your own script": "付费套餐下，可以用 Docker 在自己的机器上跑云端线程，或通过自己的脚本接入任意服务商",
+  "Office file previews": "Office 文件预览",
+  "Read .docx files as pages, .pptx decks as slides, and .xlsx workbooks with their formatting and charts": "把 .docx 当页面、.pptx 当幻灯片、.xlsx 当工作簿来读，保留原有格式与图表",
+  "A stronger agent for long threads": "长线程上更强的智能体",
+  "On a Claude subscription, long threads keep more of their earlier work through compaction and recover instead of stopping": "使用 Claude 订阅时，长线程经过压缩后会保留更多先前的工作，可以恢复而不是中断",
+  "Settling is your choice": "是否自动沉淀由你决定",
+  "Threads settle on their own only if you turn it on, and you can bring any settled thread back with": "只有你开启之后线程才会自动沉淀，任何已沉淀的线程都可以用",
+  "Unsettle": "取消沉淀",
+  "Threads settle on their own only if you turn it on, and you can bring any settled thread back with **Unsettle**": "只有你开启之后线程才会自动沉淀，任何已沉淀的线程都可以用「取消沉淀」找回"
 }

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.2.2 (2026-12-26)
+
+- 补 Capy 0.14.0「新版本说明」弹窗文案（词典 +12 → 2007 条）：`Docks for your own machines, and Office file previews`、`On paid plans, run cloud threads on your own machines with Docker, or any provider through your own script`、`Office file previews`、`Read .docx files as pages, .pptx decks as slides, and .xlsx workbooks with their formatting and charts`、`A stronger agent for long threads`、`On a Claude subscription, long threads keep more of their earlier work through compaction and recover instead of stopping`、`Settling is your choice`、`Threads settle on their own only if you turn it on...`（含带 `**Unsettle**` 的整句与拆开的两段）、`Unsettle`、`Got it`、`All releases`
+
 ## v0.2.1 (2026-12-26)
 
 - 补「新建拉取请求」弹窗与 GitHub 登录文案（词典 +9 → 1995 条）：`Open a pull request from a repository branch`、`Sign in with GitHub`、`Capy lists your repositories and opens pull requests as you`、`Create pull request`、`Head branch`、`Title`、`Pull request title`、`Describe the changes`、`Create as draft`
